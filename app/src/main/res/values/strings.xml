@@ -1,0 +1,135 @@
+<resources>
+    <string name="app_name">Kern Music</string>
+
+    <!-- Navigation & Common -->
+    <string name="nav_library">Library</string>
+    <string name="nav_folders">Folders</string>
+    <string name="nav_settings">Settings</string>
+    <string name="cd_toggle_theme">Toggle light or dark mode</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_search_library">Search library</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_cadence_logo">Kern Music audio equalizer logo</string>
+
+    <!-- Settings & Local Setup Screen -->
+    <string name="settings_title">Settings</string>
+    <string name="local_badge_offline">Offline • Local device storage</string>
+    <string name="local_hero_title">Your local music, organized effortlessly.</string>
+    <string name="local_hero_subtitle">Scan local audio folders, embedded artwork, durations, and tags completely offline.</string>
+    <string name="ipod_mode_toggle_title">Classic iPod UI</string>
+    <string name="ipod_mode_toggle_subtitle">Switch to a tactile Click Wheel player with classic split-screen LCD</string>
+    <string name="settings_interface_title">Interface</string>
+    <string name="settings_interface_subtitle">Choose how Kern Music looks and navigates</string>
+    <string name="local_storage_card_title">Device audio access</string>
+    <string name="local_storage_granted">Audio library permission granted</string>
+    <string name="local_storage_prompt">Grant audio access or pick local music folders to index</string>
+    <string name="local_action_allow_audio">Allow audio</string>
+    <string name="local_action_add_folder">Add folder</string>
+    <string name="local_scan_mode_heading">How should Kern Music scan local files?</string>
+    <string name="local_mode_full_title">Scan all local audio</string>
+    <string name="local_mode_full_subtitle">Index every MP3, FLAC, M4A, WAV, OGG, and OPUS file on this device</string>
+    <string name="local_mode_folder_title">Pick specific local folders</string>
+    <string name="local_mode_folder_subtitle">Choose which local folders and subfolders appear in your library</string>
+    <string name="local_cta_scan_open">Scan Local Music &amp; Open Library</string>
+    <string name="local_cta_skip">Skip for now</string>
+    <string name="local_rescan_now">Scan local files</string>
+    <string name="local_enrich_tags">Deep tag &amp; art scan</string>
+    <string name="local_folders_placeholder">Add a local music folder or grant audio permission to browse folders.</string>
+    <string name="local_folders_empty">No local audio folders discovered yet.</string>
+    <string name="settings_dynamic_color">Wallpaper Dynamic Color</string>
+    <string name="settings_dynamic_color_desc">Match Android 12+ Material You wallpaper palette</string>
+    <string name="settings_dark_theme">Dark theme</string>
+    <string name="settings_dark_theme_desc">Use dark surfaces across the standard interface</string>
+
+    <!-- Library Screen -->
+    <string name="library_title">Library</string>
+    <string name="library_local_chip">Local</string>
+    <string name="library_syncing_chip">Scanning</string>
+    <string name="library_tab_home">Home</string>
+    <string name="library_tab_artists">Artists</string>
+    <string name="library_tab_albums">Albums</string>
+    <string name="library_tab_songs">Songs</string>
+    <string name="library_tab_playlists">Playlists</string>
+    <string name="library_tab_genres">Genres</string>
+    <string name="library_tab_favorites">Favourites</string>
+    <string name="library_empty_title">No tracks in your library yet</string>
+    <string name="library_empty_body_local">Pick local music folders or scan device audio to populate your artists, albums, and songs.</string>
+    <string name="library_empty_choose_local_folders">Choose local folders</string>
+    <string name="library_empty_scan_local">Scan local audio</string>
+    <string name="library_empty_artists">No artists indexed yet.</string>
+    <string name="library_empty_songs">No songs indexed yet.</string>
+    <string name="library_empty_genres">No genres indexed yet.</string>
+    <string name="library_empty_playlists">No saved Spotify playlists found yet.</string>
+    <string name="library_empty_favorites">No favourite songs yet.\nTap the heart icon on any song to save it here.</string>
+    <string name="library_search_placeholder">Search artists, albums, or songs…</string>
+    <string name="library_search_placeholder_spotify">Search library &amp; full Spotify catalog…</string>
+
+    <!-- Album Detail -->
+    <string name="album_screen_title">Album</string>
+    <string name="album_action_play">Play</string>
+    <string name="album_action_shuffle">Shuffle</string>
+    <string name="album_tracks_heading">Tracks</string>
+    <string name="cd_track_options">Track options</string>
+    <string name="cd_now_playing_equalizer">Currently playing</string>
+
+    <!-- Artist Detail -->
+    <string name="artist_screen_title">Artist</string>
+    <string name="artist_action_shuffle">Shuffle artist</string>
+    <string name="artist_albums_heading">Albums</string>
+    <string name="artist_also_on_device">Also on your device</string>
+
+    <!-- Folders Screen -->
+    <string name="folders_title">Folders</string>
+    <string name="folders_subtitle_local">Browse and select local device folders to index</string>
+    <string name="folders_action_rescan">Sync selected folders</string>
+    <string name="folders_action_refresh">Refresh folders</string>
+    <string name="folders_local_setup_title">Add local music folders</string>
+    <string name="folders_local_setup_body">Pick any folder on your device or allow audio library access to discover and index local music folders.</string>
+
+    <!-- Now Playing & Mini Player -->
+    <string name="now_playing_from_device">Playing from Device</string>
+    <string name="now_playing_up_next">Up next</string>
+    <string name="now_playing_queue_title">Up next queue</string>
+    <string name="now_playing_output_title">Audio output</string>
+    <string name="cd_collapse_now_playing">Collapse Now Playing</string>
+    <string name="cd_expand_now_playing">Expand Now Playing</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_skip_next">Next track</string>
+    <string name="cd_skip_previous">Previous track</string>
+    <string name="cd_shuffle">Toggle shuffle</string>
+    <string name="cd_repeat">Cycle repeat mode</string>
+    <string name="cd_favorite">Toggle favorite</string>
+
+    <!-- Classic iPod UI -->
+    <string name="cd_ipod_menu">Menu and back</string>
+    <string name="cd_ipod_select">Select highlighted item</string>
+    <string name="cd_ipod_exit">Exit Classic iPod UI</string>
+
+    <!-- Spotify Integration -->
+    <string name="nav_spotify">Spotify</string>
+    <string name="spotify_title">Spotify</string>
+    <string name="spotify_connect_title">Connect Spotify</string>
+    <string name="spotify_setup_guide">Setup Guide</string>
+    <string name="spotify_login_button">Log in with Spotify</string>
+    <string name="spotify_disconnect">Disconnect</string>
+    <string name="spotify_tab_liked">Liked Songs</string>
+    <string name="spotify_tab_albums">Albums</string>
+    <string name="spotify_tab_artists">Artists</string>
+    <string name="spotify_tab_playlists">Playlists</string>
+    <string name="spotify_copy_uri">Copy Redirect URI</string>
+    <string name="spotify_copied_uri">Copied Redirect URI</string>
+    <string name="spotify_open_dashboard">Open Spotify Dashboard</string>
+    <string name="spotify_save_client_id">Save Client ID</string>
+    <string name="spotify_client_id_label">Spotify Client ID</string>
+    <string name="spotify_client_id_placeholder">Paste your 32-character Client ID</string>
+    <string name="spotify_premium_note">In-app audio playback via the Spotify Web Playback SDK requires a Spotify Premium account. Free accounts can still browse and manage their library.</string>
+    <string name="cd_spotify_save_library">Save or remove from Spotify library</string>
+    <string name="cd_spotify_volume">Spotify volume</string>
+    <string name="cd_spotify_devices">Spotify Connect devices</string>
+    <string name="cd_spotify_refresh">Refresh Spotify library</string>
+    <string name="settings_playback_title">Playback</string>
+    <string name="settings_gapless_title">Gapless playback</string>
+    <string name="settings_gapless_subtitle">Play consecutive tracks without silence between songs</string>
+    <string name="settings_spotify_quality_title">Spotify audio quality</string>
+    <string name="settings_spotify_quality_note">In-app playback uses Spotify\u2019s Web Playback SDK (up to 256 kbps AAC on Premium).</string>
+</resources>

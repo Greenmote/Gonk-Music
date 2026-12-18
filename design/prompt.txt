@@ -1,0 +1,1 @@
+Make this exist. Research Google Drive APIs to ensure this feature will work. The Symfonium android app can do it so it's possible. Ideally do not require a long scanning time. You can hotlink images from the html

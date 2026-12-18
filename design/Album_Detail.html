@@ -1,0 +1,361 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Album Detail — Cadence</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="2696c89b8da1d397===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#2F6A4F',
+        'light-on-primary': '#E6FFEE',
+        'light-primary-container': '#B2F0CE',
+        'light-on-primary-container': '#205C43',
+        'light-secondary': '#4E6457',
+        'light-on-secondary': '#E6FFEE',
+        'light-secondary-container': '#CFE9D8',
+        'light-on-secondary-container': '#41574A',
+        'light-tertiary': '#2D676D',
+        'light-on-tertiary': '#E8FDFF',
+        'light-tertiary-container': '#B8F2F9',
+        'light-on-tertiary-container': '#215D63',
+        'light-error': '#A83836',
+        'light-on-error': '#FFF7F6',
+        'light-error-container': '#FA746F',
+        'light-on-error-container': '#6E0A12',
+        'light-background': '#F7FAF5',
+        'light-on-background': '#2B352F',
+        'light-surface': '#F7FAF5',
+        'light-surface-dim': '#D2DDD4',
+        'light-surface-bright': '#F7FAF5',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#EFF5EF',
+        'light-surface-container': '#E8F0E9',
+        'light-surface-container-high': '#E2EAE3',
+        'light-surface-container-highest': '#DBE5DD',
+        'light-on-surface': '#2B352F',
+        'light-surface-variant': '#DBE5DD',
+        'light-on-surface-variant': '#58615B',
+        'light-outline': '#737D76',
+        'light-outline-variant': '#AAB4AD',
+        'light-inverse-surface': '#0B0F0D',
+        'light-inverse-on-surface': '#9A9E9A',
+        'light-inverse-primary': '#C0FFDC',
+        'dark-primary': '#A3D1B7',
+        'dark-on-primary': '#1D4835',
+        'dark-primary-container': '#305B46',
+        'dark-on-primary-container': '#BFEED3',
+        'dark-secondary': '#B4CCBD',
+        'dark-on-secondary': '#2F4539',
+        'dark-secondary-container': '#2A4035',
+        'dark-on-secondary-container': '#ADC5B6',
+        'dark-tertiary': '#DFFCFF',
+        'dark-on-tertiary': '#2B666B',
+        'dark-tertiary-container': '#B8F2F9',
+        'dark-on-tertiary-container': '#215D63',
+        'dark-error': '#FA746F',
+        'dark-on-error': '#490006',
+        'dark-error-container': '#871F21',
+        'dark-on-error-container': '#FF9993',
+        'dark-background': '#0B0F0D',
+        'dark-on-background': '#DEE8E0',
+        'dark-surface': '#0B0F0D',
+        'dark-surface-dim': '#0B0F0D',
+        'dark-surface-bright': '#252E29',
+        'dark-surface-container-lowest': '#000000',
+        'dark-surface-container-low': '#0F1511',
+        'dark-surface-container': '#141B17',
+        'dark-surface-container-high': '#1A211D',
+        'dark-surface-container-highest': '#1F2823',
+        'dark-on-surface': '#DEE8E0',
+        'dark-surface-variant': '#1F2823',
+        'dark-on-surface-variant': '#A3AEA6',
+        'dark-outline': '#6E7871',
+        'dark-outline-variant': '#414A44',
+        'dark-inverse-surface': '#F7FAF5',
+        'dark-inverse-on-surface': '#525652',
+        'dark-inverse-primary': '#3D6852',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Instrument Serif"', 'sans-serif'],
+        'headline': ['"Instrument Sans"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '400' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-sm': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'sheet-expand': '320ms',
+        'sheet-collapse': '240ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'sheet-expand': '0ms',
+        'sheet-collapse': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'sheet-expand': 'cubic-bezier(0.2, 0, 0, 1)',
+        'sheet-collapse': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface dark:bg-dark-surface dark:text-dark-on-surface antialiased">
+  <div class="min-h-screen max-w-[390px] mx-auto flex flex-col relative pb-40">
+
+    <!-- Contextual Header -->
+    <header class="sticky top-0 z-10 bg-light-surface dark:bg-dark-surface px-page-margin pt-gutter-lg pb-gutter-sm flex items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm min-w-0">
+        <a href="#back-to-library" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="Back to Library" class="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors duration-state-change ease-state-change shrink-0">
+          <span class="material-symbols-outlined text-[22px]">arrow_back</span>
+        </a>
+        <span data-design-text-token="title-lg" class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface truncate">Album</span>
+      </div>
+
+      <button id="theme-toggle" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle light or dark mode" class="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors duration-state-change ease-state-change shrink-0">
+        <span id="theme-icon" class="material-symbols-outlined text-[22px]">dark_mode</span>
+      </button>
+    </header>
+
+    <main class="px-page-margin flex flex-col gap-gutter-xl">
+      <!-- Borderless Album Hero -->
+      <section class="flex flex-col items-center text-center gap-gutter-md pt-gutter-xs">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrBC8edIQxxEr1ALF0q_jghAN2hSc2PVl5_A_RitF8PUZ5bzQwWUveDUz2kv1mQ1gT9eFPwarsWo7uOlDXOJ2wqtB77a_VaWosqEJbjS0ErLz3CIAVC9veupa7TBwRz6bnXfjvWEIWGe-klp6P5-08Quuuy4_b-GxP5vdHESuaEt7dva-i7ztUYj2Ytls9b5CzCfccSWRa4LekidoYm6Ij-AIosmoc8CCuQvXz5h-qpGlRdqymb7lW0" alt="Nightwish — Once album artwork" class="w-60 aspect-square object-cover rounded-xl" data-stitch-original-src="4c1926bc18e58faa===../../images/album_cover_1.jpg">
+
+        <div class="flex flex-col gap-gutter-xs">
+          <h1 data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-light-on-surface dark:text-dark-on-surface">Once</h1>
+          <a href="#artist-nightwish" data-design-text-token="title-md" class="font-title text-title-md text-light-primary dark:text-dark-primary hover:underline">Nightwish</a>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">2004 • 11 tracks • FLAC • My Drive / Metal</span>
+        </div>
+
+        <!-- Play & Shuffle Actions -->
+        <div class="w-full grid grid-cols-2 gap-gutter-md pt-gutter-xs">
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-md rounded-full bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-lg transition-opacity duration-state-change ease-state-change hover:opacity-90 active:scale-95">
+            <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">play_arrow</span>
+            <span data-design-text-token="label-lg">Play</span>
+          </button>
+
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-md rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container font-label text-label-lg transition-opacity duration-state-change ease-state-change hover:opacity-90 active:scale-95">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">shuffle</span>
+            <span data-design-text-token="label-lg">Shuffle</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Tracklist -->
+      <section aria-label="Album tracks" class="flex flex-col gap-gutter-sm">
+        <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Tracks</h2>
+
+        <ul data-component-id="list-trailing-action" data-component-type="list" data-component-variant="with-trailing-action" class="flex flex-col gap-gutter-xs">
+          <li class="px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant w-5 text-center tabular-nums">01</span>
+              <div class="flex flex-col min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">Dark Chest of Wonders</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">04:28</span>
+              </div>
+            </div>
+            <button type="button" aria-label="Track options" class="w-9 h-9 rounded-full inline-flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <span class="material-symbols-outlined text-[20px]">more_vert</span>
+            </button>
+          </li>
+
+          <li class="px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant w-5 text-center tabular-nums">02</span>
+              <div class="flex flex-col min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">Wish I Had an Angel</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">04:06</span>
+              </div>
+            </div>
+            <button type="button" aria-label="Track options" class="w-9 h-9 rounded-full inline-flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <span class="material-symbols-outlined text-[20px]">more_vert</span>
+            </button>
+          </li>
+
+          <li class="px-gutter-md py-gutter-sm rounded-md bg-light-primary-container text-light-on-primary-container dark:bg-dark-primary-container dark:text-dark-on-primary-container flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-[18px] w-5 text-center" style="font-variation-settings: &#39;FILL&#39; 1;" aria-label="Now playing">equalizer</span>
+              <div class="flex flex-col min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md truncate">Nemo</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm opacity-90 tabular-nums">04:36</span>
+              </div>
+            </div>
+            <button type="button" aria-label="Track options" class="w-9 h-9 rounded-full inline-flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">more_vert</span>
+            </button>
+          </li>
+
+          <li class="px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant w-5 text-center tabular-nums">04</span>
+              <div class="flex flex-col min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">Planet Hell</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">04:39</span>
+              </div>
+            </div>
+            <button type="button" aria-label="Track options" class="w-9 h-9 rounded-full inline-flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <span class="material-symbols-outlined text-[20px]">more_vert</span>
+            </button>
+          </li>
+
+          <li class="px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant w-5 text-center tabular-nums">05</span>
+              <div class="flex flex-col min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">Creek Mary&#39;s Blood</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">08:29</span>
+              </div>
+            </div>
+            <button type="button" aria-label="Track options" class="w-9 h-9 rounded-full inline-flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <span class="material-symbols-outlined text-[20px]">more_vert</span>
+            </button>
+          </li>
+
+          <li class="px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant w-5 text-center tabular-nums">06</span>
+              <div class="flex flex-col min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">Ghost Love Score</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">10:02</span>
+              </div>
+            </div>
+            <button type="button" aria-label="Track options" class="w-9 h-9 rounded-full inline-flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <span class="material-symbols-outlined text-[20px]">more_vert</span>
+            </button>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <!-- Persistent Bottom Mini-Player Bar -->
+    <div class="fixed bottom-20 left-0 right-0 max-w-[390px] mx-auto px-gutter-md z-20">
+      <div class="rounded-lg bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
+        <div class="w-full h-1 bg-light-surface-variant dark:bg-dark-surface-variant">
+          <div class="w-2/5 h-full bg-light-primary dark:bg-dark-primary"></div>
+        </div>
+        <div class="px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm">
+          <a href="#expand-now-playing" class="flex items-center gap-gutter-md min-w-0 flex-1">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrBC8edIQxxEr1ALF0q_jghAN2hSc2PVl5_A_RitF8PUZ5bzQwWUveDUz2kv1mQ1gT9eFPwarsWo7uOlDXOJ2wqtB77a_VaWosqEJbjS0ErLz3CIAVC9veupa7TBwRz6bnXfjvWEIWGe-klp6P5-08Quuuy4_b-GxP5vdHESuaEt7dva-i7ztUYj2Ytls9b5CzCfccSWRa4LekidoYm6Ij-AIosmoc8CCuQvXz5h-qpGlRdqymb7lW0" alt="Nemo album art" class="w-11 h-11 rounded-sm object-cover shrink-0" data-stitch-original-src="4c1926bc18e58faa===../../images/album_cover_1.jpg">
+            <div class="flex flex-col min-w-0">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">Nemo</span>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">Nightwish</span>
+            </div>
+          </a>
+          <div class="flex items-center gap-gutter-xs shrink-0">
+            <button id="mini-play-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Play or pause" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-primary-container text-light-on-primary-container dark:bg-dark-primary-container dark:text-dark-on-primary-container">
+              <span id="mini-play-icon" class="material-symbols-outlined text-[22px]" style="font-variation-settings: &#39;FILL&#39; 1;">pause</span>
+            </button>
+            <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Next track" class="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface dark:text-dark-on-surface">
+              <span class="material-symbols-outlined text-[22px]">skip_next</span>
+            </button>
+            <a href="#expand-now-playing" aria-label="Expand Now Playing" class="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <span class="material-symbols-outlined text-[22px]">keyboard_arrow_up</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Material 3 Bottom Navigation Bar -->
+    <nav aria-label="Primary navigation" class="fixed bottom-0 left-0 right-0 max-w-[390px] mx-auto bg-light-surface-container dark:bg-dark-surface-container px-gutter-lg py-gutter-sm z-20">
+      <ul class="grid grid-cols-3 gap-gutter-sm">
+        <li>
+          <a href="#library" aria-current="page" class="flex flex-col items-center gap-gutter-xs py-gutter-xs">
+            <span class="px-gutter-lg py-gutter-xs rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container flex items-center justify-center">
+              <span class="material-symbols-outlined text-[22px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">library_music</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface dark:text-dark-on-surface">Library</span>
+          </a>
+        </li>
+        <li>
+          <a href="#folders" class="flex flex-col items-center gap-gutter-xs py-gutter-xs">
+            <span class="px-gutter-lg py-gutter-xs rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center justify-center">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">folder</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Folders</span>
+          </a>
+        </li>
+        <li>
+          <a href="#settings" class="flex flex-col items-center gap-gutter-xs py-gutter-xs">
+            <span class="px-gutter-lg py-gutter-xs rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center justify-center">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">settings</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Drive</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      const themeToggle = document.getElementById('theme-toggle');
+      const themeIcon = document.getElementById('theme-icon');
+      themeToggle.addEventListener('click', function () {
+        root.classList.toggle('dark');
+        themeIcon.textContent = root.classList.contains('dark') ? 'light_mode' : 'dark_mode';
+      });
+
+      const miniPlayBtn = document.getElementById('mini-play-btn');
+      const miniPlayIcon = document.getElementById('mini-play-icon');
+      let isPlaying = true;
+      miniPlayBtn.addEventListener('click', function () {
+        isPlaying = !isPlaying;
+        miniPlayIcon.textContent = isPlaying ? 'pause' : 'play_arrow';
+      });
+    })();
+  </script>
+
+
+</body></html>
