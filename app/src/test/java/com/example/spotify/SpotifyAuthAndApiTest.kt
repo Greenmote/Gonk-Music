@@ -421,4 +421,161 @@ class SpotifyAuthAndApiTest {
         assertEquals(12, merged.first { it.name == "Classic LP" }.totalTracks)
         assertEquals("https://i.scdn.co/image/classic", merged.first { it.name == "Classic LP" }.imageUrl)
     }
+
+    @Test
+    fun reconcileSavedAlbumSetsPreservesCachedAlbumsOnFailedOrPartialSync() {
+        val cachedAlbum = SpotifyAlbumItem(
+            id = "alb_cached",
+            uri = "spotify:album:alb_cached",
+            name = "Cached LP",
+            artists = "Cached Artist",
+            imageUrl = null,
+            releaseYear = "2020",
+            totalTracks = 10
+        )
+        val freshAlbum = SpotifyAlbumItem(
+            id = "alb_fresh",
+            uri = "spotify:album:alb_fresh",
+            name = "Fresh LP",
+            artists = "Fresh Artist",
+            imageUrl = null,
+            releaseYear = "2025",
+            totalTracks = 8
+        )
+
+        // Failed sync (e.g. offline launch or HTTP 429 on page 0) must NOT wipe prior saved albums
+        val failed = SpotifyController.reconcileSavedAlbumSets(
+            previousAlbums = listOf(cachedAlbum),
+            previousTrackUris = setOf("spotify:track:1111111111111111111111"),
+            previousAlbumIds = setOf("alb_cached"),
+            fetchedAlbums = emptyList(),
+            fetchedTrackUris = emptySet(),
+            fetchedAlbumIds = emptySet(),
+            fetchSucceeded = false,
+            fetchComplete = false
+        )
+        assertEquals(listOf("alb_cached"), failed.albums.map { it.id })
+        assertEquals(setOf("spotify:track:1111111111111111111111"), failed.trackUris)
+        assertEquals(setOf("alb_cached"), failed.albumIds)
+
+        // Partial sync (page 0 succeeded, page 2 failed) merges without dropping previously cached albums
+        val partial = SpotifyController.reconcileSavedAlbumSets(
+            previousAlbums = listOf(cachedAlbum),
+            previousTrackUris = setOf("spotify:track:1111111111111111111111"),
+            previousAlbumIds = setOf("alb_cached"),
+            fetchedAlbums = listOf(freshAlbum),
+            fetchedTrackUris = setOf("spotify:track:2222222222222222222222"),
+            fetchedAlbumIds = setOf("alb_fresh"),
+            fetchSucceeded = true,
+            fetchComplete = false
+        )
+        assertEquals(setOf("alb_fresh", "alb_cached"), partial.albums.map { it.id }.toSet())
+        assertEquals(
+            setOf("spotify:track:1111111111111111111111", "spotify:track:2222222222222222222222"),
+            partial.trackUris
+        )
+        assertEquals(setOf("alb_fresh", "alb_cached"), partial.albumIds)
+
+        // Complete sync replaces authoritatively
+        val complete = SpotifyController.reconcileSavedAlbumSets(
+            previousAlbums = listOf(cachedAlbum),
+            previousTrackUris = setOf("spotify:track:1111111111111111111111"),
+            previousAlbumIds = setOf("alb_cached"),
+            fetchedAlbums = listOf(freshAlbum),
+            fetchedTrackUris = setOf("spotify:track:2222222222222222222222"),
+            fetchedAlbumIds = setOf("alb_fresh"),
+            fetchSucceeded = true,
+            fetchComplete = true
+        )
+        assertEquals(listOf("alb_fresh"), complete.albums.map { it.id })
+        assertEquals(setOf("spotify:track:2222222222222222222222"), complete.trackUris)
+        assertEquals(setOf("alb_fresh"), complete.albumIds)
+    }
+
+    @Test
+    fun parseSavedAlbumsPageExtractsInlineTracksWithDiscNumbersAndSupportsItemsSchema() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val client = SpotifyApiClient(SpotifyAuthManager(context))
+        val rawJson = """
+            {
+              "total": 2,
+              "next": null,
+              "items": [
+                {
+                  "added_at": "2026-01-01T00:00:00Z",
+                  "album": {
+                    "id": "1DFixLWuPkv3KT3TnV35m3",
+                    "uri": "spotify:album:1DFixLWuPkv3KT3TnV35m3",
+                    "name": "Double Disc Classic",
+                    "release_date": "1995-10-24",
+                    "total_tracks": 2,
+                    "artists": [{ "name": "Test Band" }],
+                    "images": [{ "url": "https://i.scdn.co/image/cover1" }],
+                    "tracks": {
+                      "items": [
+                        {
+                          "id": "1111111111111111111111",
+                          "uri": "spotify:track:1111111111111111111111",
+                          "type": "track",
+                          "name": "Disc 1 Opener",
+                          "disc_number": 1,
+                          "track_number": 1,
+                          "duration_ms": 200000,
+                          "artists": [{ "id": "artistA", "name": "Test Band" }]
+                        },
+                        {
+                          "id": "2222222222222222222222",
+                          "uri": "spotify:track:2222222222222222222222",
+                          "type": "track",
+                          "name": "Disc 2 Opener",
+                          "disc_number": 2,
+                          "track_number": 1,
+                          "duration_ms": 210000,
+                          "artists": [{ "id": "artistA", "name": "Test Band" }]
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "id": "2DFixLWuPkv3KT3TnV35m4",
+                  "uri": "spotify:album:2DFixLWuPkv3KT3TnV35m4",
+                  "name": "Alternate Schema LP",
+                  "release_date": "2026-02-01",
+                  "total_tracks": 1,
+                  "artists": [{ "name": "Another Artist" }],
+                  "images": [],
+                  "items": {
+                    "items": [
+                      {
+                        "id": "3333333333333333333333",
+                        "uri": "spotify:track:3333333333333333333333",
+                        "type": "track",
+                        "name": "Track One",
+                        "disc_number": 1,
+                        "track_number": 1,
+                        "duration_ms": 180000,
+                        "artists": [{ "id": "artistB", "name": "Another Artist" }]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val page = client.parseSavedAlbumsPage(
+            kotlinx.serialization.json.Json.parseToJsonElement(rawJson) as kotlinx.serialization.json.JsonObject
+        )
+        assertEquals(2, page.items.size)
+        val first = page.items[0]
+        assertEquals("Double Disc Classic", first.name)
+        assertEquals(2, first.inlineTracks.size)
+        assertEquals(1, first.inlineTracks[0].discNumber)
+        assertEquals(2, first.inlineTracks[1].discNumber)
+        val second = page.items[1]
+        assertEquals("Alternate Schema LP", second.name)
+        assertEquals(1, second.inlineTracks.size)
+        assertEquals("Track One", second.inlineTracks.first().name)
+    }
 }
+

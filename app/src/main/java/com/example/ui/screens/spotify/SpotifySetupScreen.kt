@@ -261,7 +261,7 @@ fun SpotifySetupScreen(
             WalkthroughStepCard(
                 stepNumber = 2,
                 title = "Create an app (Personal tier)",
-                body = "Click \"Create app\", enter any app name and description (for example \"Kern Music\"), select Web API & Web Playback SDK, and leave the app in the Personal tier."
+                body = "Click \"Create app\", enter any app name and description (for example \"Gonk Music\"), select Web API & Web Playback SDK, and leave the app in the Personal tier."
             )
 
             // Step 3: Copy Exact Redirect URI

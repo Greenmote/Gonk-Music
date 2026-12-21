@@ -1,5 +1,9 @@
 package com.example.data.local
 
+import android.content.Context
+import android.net.Uri
+import java.io.File
+import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.Charset
@@ -20,10 +24,12 @@ data class ParsedAudioMetadata(
     val genre: String? = null,
     val year: Int? = null,
     val trackNumber: Int? = null,
+    val discNumber: Int? = null,
     val durationMs: Long? = null,
     val audioSpecLabel: String? = null,
     val embeddedArtworkBytes: ByteArray? = null,
-    val needsTailBytes: Boolean = false
+    val needsTailBytes: Boolean = false,
+    val lyrics: String? = null
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -35,9 +41,11 @@ data class ParsedAudioMetadata(
             genre == other.genre &&
             year == other.year &&
             trackNumber == other.trackNumber &&
+            discNumber == other.discNumber &&
             durationMs == other.durationMs &&
             audioSpecLabel == other.audioSpecLabel &&
             needsTailBytes == other.needsTailBytes &&
+            lyrics == other.lyrics &&
             embeddedArtworkBytes.contentEquals(other.embeddedArtworkBytes)
     }
 
@@ -49,9 +57,11 @@ data class ParsedAudioMetadata(
         result = 31 * result + (genre?.hashCode() ?: 0)
         result = 31 * result + (year ?: 0)
         result = 31 * result + (trackNumber ?: 0)
+        result = 31 * result + (discNumber ?: 0)
         result = 31 * result + (durationMs?.hashCode() ?: 0)
         result = 31 * result + (audioSpecLabel?.hashCode() ?: 0)
         result = 31 * result + needsTailBytes.hashCode()
+        result = 31 * result + (lyrics?.hashCode() ?: 0)
         result = 31 * result + (embeddedArtworkBytes?.contentHashCode() ?: 0)
         return result
     }
@@ -62,6 +72,7 @@ data class PathHeuristicMetadata(
     val artist: String,
     val album: String,
     val trackNumber: Int?,
+    val discNumber: Int? = null,
     val year: Int?,
     val formatLabel: String,
     val audioSpecLabel: String
@@ -74,7 +85,9 @@ data class PathHeuristicMetadata(
  */
 object AudioHeaderTagParser {
 
+    private val discTrackPrefixRegex = Regex("""^\s*(\d{1,2})[-.](\d{2})\s*(?:[-._)\]]\s*|\s+)(.+)$""")
     private val trackPrefixRegex = Regex("""^\s*(\d{1,3})\s*[-._)\]]\s*(.+)$""")
+    private val discFolderRegex = Regex("""^(?:disc|disk|cd)\s*0*(\d{1,2})$""", RegexOption.IGNORE_CASE)
     private val yearInParensRegex = Regex("""[\[(]?((?:19|20)\d{2})[\])]?""")
 
     fun parseFromPathAndName(
@@ -99,21 +112,43 @@ object AudioHeaderTagParser {
 
         val baseName = fileName.substringBeforeLast('.').replace('_', ' ').trim()
         var trackNumber: Int? = null
+        var discNumber: Int? = null
         var cleanedName = baseName
 
-        val prefixMatch = trackPrefixRegex.matchEntire(baseName)
-        if (prefixMatch != null) {
-            trackNumber = prefixMatch.groupValues[1].toIntOrNull()
-            cleanedName = prefixMatch.groupValues[2].trim()
+        val discTrackMatch = discTrackPrefixRegex.matchEntire(baseName)
+        if (discTrackMatch != null) {
+            discNumber = discTrackMatch.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
+            trackNumber = discTrackMatch.groupValues[2].toIntOrNull()?.takeIf { it > 0 }
+            cleanedName = discTrackMatch.groupValues[3].trim()
+        } else {
+            val prefixMatch = trackPrefixRegex.matchEntire(baseName)
+            if (prefixMatch != null) {
+                trackNumber = prefixMatch.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
+                cleanedName = prefixMatch.groupValues[2].trim()
+            }
         }
 
-        val segments = folderPath.split("/")
+        val rawSegments = folderPath.split("/")
             .map { it.trim() }
             .filter {
                 it.isNotEmpty() &&
                     !it.equals("Device", ignoreCase = true) &&
                     !it.equals("Internal Storage", ignoreCase = true)
             }
+
+        val segments = if (rawSegments.isNotEmpty()) {
+            val discMatch = discFolderRegex.matchEntire(rawSegments.last())
+            if (discMatch != null) {
+                if (discNumber == null) {
+                    discNumber = discMatch.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
+                }
+                rawSegments.dropLast(1)
+            } else {
+                rawSegments
+            }
+        } else {
+            rawSegments
+        }
 
         var inferredAlbum = "Unknown Album"
         var inferredArtist = "Unknown Artist"
@@ -144,6 +179,7 @@ object AudioHeaderTagParser {
             artist = inferredArtist,
             album = inferredAlbum,
             trackNumber = trackNumber,
+            discNumber = discNumber,
             year = inferredYear,
             formatLabel = formatLabel,
             audioSpecLabel = formatLabel
@@ -181,6 +217,95 @@ object AudioHeaderTagParser {
             return parseMp4Atoms(bytes, isTailChunk = true)
         }
         return ParsedAudioMetadata()
+    }
+
+    /**
+     * Reads up to 512 KB from header (and tail for MP4/M4A if needed) of a local audio URI
+     * to extract embedded synced or unsynced lyrics on demand without requiring a DB migration.
+     */
+    fun extractEmbeddedLyrics(
+        context: Context,
+        mediaUri: String,
+        formatLabel: String
+    ): String? {
+        if (mediaUri.isBlank()) return null
+        val uri = runCatching { Uri.parse(mediaUri) }.getOrNull() ?: return null
+        val maxReadBytes = 512 * 1024
+
+        // Handle local file:// URIs directly
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val filePath = uri.path ?: return null
+            val file = File(filePath)
+            if (!file.exists() || !file.isFile) return null
+            val totalSize = file.length()
+            val headerBytes = readStreamUpTo(file.inputStream(), maxReadBytes)
+            val parsed = parseHeaderBytes(headerBytes, formatLabel, totalSize)
+            if (!parsed.lyrics.isNullOrBlank()) return parsed.lyrics
+
+            if ((parsed.needsTailBytes || formatLabel.equals("M4A", ignoreCase = true)) && totalSize > maxReadBytes) {
+                val tailLen = minOf(totalSize, maxReadBytes.toLong()).toInt()
+                val tailBytes = ByteArray(tailLen)
+                FileInputStream(file).use { fis ->
+                    fis.channel.position(totalSize - tailLen)
+                    var readTotal = 0
+                    while (readTotal < tailLen) {
+                        val r = fis.read(tailBytes, readTotal, tailLen - readTotal)
+                        if (r <= 0) break
+                        readTotal += r
+                    }
+                }
+                val tailParsed = parseTailBytes(tailBytes, formatLabel)
+                if (!tailParsed.lyrics.isNullOrBlank()) return tailParsed.lyrics
+            }
+            return null
+        }
+
+        // Handle Android content:// URIs via ContentResolver
+        val headerBytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                readStreamUpTo(input, maxReadBytes)
+            }
+        }.getOrNull() ?: return null
+
+        val parsed = parseHeaderBytes(headerBytes, formatLabel, headerBytes.size.toLong())
+        if (!parsed.lyrics.isNullOrBlank()) return parsed.lyrics
+
+        if (parsed.needsTailBytes || formatLabel.equals("M4A", ignoreCase = true)) {
+            runCatching {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    val totalSize = pfd.statSize
+                    if (totalSize > maxReadBytes) {
+                        val tailLen = minOf(totalSize, maxReadBytes.toLong()).toInt()
+                        val tailBytes = ByteArray(tailLen)
+                        FileInputStream(pfd.fileDescriptor).use { fis ->
+                            fis.channel.position(totalSize - tailLen)
+                            var readTotal = 0
+                            while (readTotal < tailLen) {
+                                val r = fis.read(tailBytes, readTotal, tailLen - readTotal)
+                                if (r <= 0) break
+                                readTotal += r
+                            }
+                        }
+                        val tailParsed = parseTailBytes(tailBytes, formatLabel)
+                        if (!tailParsed.lyrics.isNullOrBlank()) return tailParsed.lyrics
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun readStreamUpTo(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream(minOf(maxBytes, 65_536))
+        val buffer = ByteArray(16_384)
+        var remaining = maxBytes
+        while (remaining > 0) {
+            val read = input.read(buffer, 0, minOf(buffer.size, remaining))
+            if (read <= 0) break
+            out.write(buffer, 0, read)
+            remaining -= read
+        }
+        return out.toByteArray()
     }
 
     private fun parseFlac(data: ByteArray): ParsedAudioMetadata {
@@ -256,10 +381,22 @@ object AudioHeaderTagParser {
             genre = tags["GENRE"],
             year = parseYear(tags["DATE"] ?: tags["YEAR"]),
             trackNumber = parseTrackNumber(tags["TRACKNUMBER"]),
+            discNumber = parseDiscNumber(tags["DISCNUMBER"] ?: tags["DISC"] ?: tags["TPOS"]),
             durationMs = durationMs,
             audioSpecLabel = spec,
-            embeddedArtworkBytes = embeddedArt
+            embeddedArtworkBytes = embeddedArt,
+            lyrics = extractVorbisLyrics(tags)
         )
+    }
+
+    private fun extractVorbisLyrics(tags: Map<String, String>): String? {
+        return tags["SYNCEDLYRICS"]
+            ?: tags["LYRICS"]
+            ?: tags["UNSYNCEDLYRICS"]
+            ?: tags["LYRIC"]
+            ?: tags.entries.firstOrNull { (k, _) ->
+                k.contains("LYRIC", ignoreCase = true)
+            }?.value
     }
 
     private fun parseFlacPictureBlock(data: ByteArray, offset: Int, length: Int): ByteArray? {
@@ -330,6 +467,8 @@ object AudioHeaderTagParser {
 
         val frames = mutableMapOf<String, String>()
         var embeddedArt: ByteArray? = null
+        var syncedLyrics: String? = null
+        var unsyncedLyrics: String? = null
 
         if (majorVersion == 3 || majorVersion == 4) {
             while (pos + 10 <= tagEnd) {
@@ -349,6 +488,15 @@ object AudioHeaderTagParser {
                     if (text.isNotBlank()) {
                         frames[frameId] = text
                     }
+                } else if (frameId == "TXXX") {
+                    val pair = parseId3TxxxFrame(data, pos, frameSize)
+                    if (pair != null && pair.first.contains("LYRIC", ignoreCase = true) && unsyncedLyrics.isNullOrBlank()) {
+                        unsyncedLyrics = pair.second
+                    }
+                } else if (frameId == "SYLT" && syncedLyrics == null) {
+                    syncedLyrics = parseId3SyltFrame(data, pos, frameSize)
+                } else if (frameId == "USLT" && unsyncedLyrics == null) {
+                    unsyncedLyrics = parseId3UsltFrame(data, pos, frameSize)
                 } else if (frameId == "APIC" && embeddedArt == null) {
                     embeddedArt = parseId3ApicFrame(data, pos, frameSize)
                 }
@@ -368,6 +516,8 @@ object AudioHeaderTagParser {
                     if (text.isNotBlank()) {
                         frames[frameId] = text
                     }
+                } else if (frameId == "ULT" && unsyncedLyrics == null) {
+                    unsyncedLyrics = parseId3UsltFrame(data, pos, frameSize)
                 }
                 pos += frameSize
             }
@@ -399,10 +549,104 @@ object AudioHeaderTagParser {
             genre = cleanId3Genre(frames["TCON"] ?: frames["TCO"]),
             year = parseYear(frames["TDRC"] ?: frames["TYER"] ?: frames["TYE"]),
             trackNumber = parseTrackNumber(frames["TRCK"] ?: frames["TRK"]),
+            discNumber = parseDiscNumber(frames["TPOS"] ?: frames["TPA"]),
             durationMs = durationMs,
             audioSpecLabel = spec,
-            embeddedArtworkBytes = embeddedArt
+            embeddedArtworkBytes = embeddedArt,
+            lyrics = syncedLyrics?.takeIf { it.isNotBlank() } ?: unsyncedLyrics?.takeIf { it.isNotBlank() }
         )
+    }
+
+    private fun parseId3UsltFrame(data: ByteArray, offset: Int, length: Int): String? {
+        val end = minOf(data.size, offset + length)
+        if (offset + 5 >= end) return null
+        val encoding = data[offset].toInt() and 0xFF
+        val charset = id3Charset(encoding)
+        var p = offset + 4 // skip encoding byte + 3-byte language code
+        p = skipId3NullTerminatedString(data, p, end, encoding)
+        if (p >= end) return null
+        return String(data, p, end - p, charset)
+            .replace("\u0000", "")
+            .trim()
+            .takeIf { it.isNotBlank() }
+    }
+
+    private fun parseId3SyltFrame(data: ByteArray, offset: Int, length: Int): String? {
+        val end = minOf(data.size, offset + length)
+        if (offset + 7 >= end) return null
+        val encoding = data[offset].toInt() and 0xFF
+        val timestampFormat = data[offset + 4].toInt() and 0xFF // 2 == milliseconds
+        if (timestampFormat != 2) return null
+        val charset = id3Charset(encoding)
+        val isWide = encoding == 1 || encoding == 2
+        var p = offset + 6 // encoding(1) + lang(3) + tsFormat(1) + contentType(1)
+        p = skipId3NullTerminatedString(data, p, end, encoding)
+
+        val lrcLines = mutableListOf<String>()
+        while (p < end) {
+            val textStart = p
+            val textEnd = findId3Terminator(data, p, end, isWide)
+            val nextPos = textEnd + if (isWide) 2 else 1
+            if (nextPos + 4 > end) break
+            val text = String(data, textStart, (textEnd - textStart).coerceAtLeast(0), charset)
+                .replace("\u0000", "")
+                .replace("\r", "")
+                .replace("\n", " ")
+                .trim()
+            val timestampMs = bigEndianInt(data, nextPos).toLong() and 0xFFFFFFFFL
+            if (text.isNotEmpty()) {
+                val mins = (timestampMs / 60_000L)
+                val secs = (timestampMs % 60_000L) / 1000L
+                val centis = (timestampMs % 1000L) / 10L
+                lrcLines.add(String.format(java.util.Locale.US, "[%02d:%02d.%02d]%s", mins, secs, centis, text))
+            }
+            p = nextPos + 4
+        }
+        return lrcLines.takeIf { it.isNotEmpty() }?.joinToString("\n")
+    }
+
+    private fun parseId3TxxxFrame(data: ByteArray, offset: Int, length: Int): Pair<String, String>? {
+        val end = minOf(data.size, offset + length)
+        if (offset + 2 >= end) return null
+        val encoding = data[offset].toInt() and 0xFF
+        val charset = id3Charset(encoding)
+        val isWide = encoding == 1 || encoding == 2
+        val descStart = offset + 1
+        val descEnd = findId3Terminator(data, descStart, end, isWide)
+        val valueStart = descEnd + if (isWide) 2 else 1
+        if (valueStart >= end) return null
+        val desc = String(data, descStart, (descEnd - descStart).coerceAtLeast(0), charset).replace("\u0000", "").trim()
+        val value = String(data, valueStart, end - valueStart, charset).replace("\u0000", "").trim()
+        if (desc.isBlank() || value.isBlank()) return null
+        return desc to value
+    }
+
+    private fun id3Charset(encoding: Int): Charset = when (encoding) {
+        0 -> StandardCharsets.ISO_8859_1
+        1 -> StandardCharsets.UTF_16
+        2 -> StandardCharsets.UTF_16BE
+        3 -> StandardCharsets.UTF_8
+        else -> StandardCharsets.UTF_8
+    }
+
+    private fun findId3Terminator(data: ByteArray, start: Int, end: Int, isWide: Boolean): Int {
+        var p = start
+        if (isWide) {
+            while (p + 1 < end && !(data[p].toInt() == 0 && data[p + 1].toInt() == 0)) {
+                p += 2
+            }
+        } else {
+            while (p < end && data[p].toInt() != 0) {
+                p++
+            }
+        }
+        return p.coerceAtMost(end)
+    }
+
+    private fun skipId3NullTerminatedString(data: ByteArray, start: Int, end: Int, encoding: Int): Int {
+        val isWide = encoding == 1 || encoding == 2
+        val term = findId3Terminator(data, start, end, isWide)
+        return (term + if (isWide) 2 else 1).coerceAtMost(end)
     }
 
     private fun parseId3ApicFrame(data: ByteArray, offset: Int, length: Int): ByteArray? {
@@ -479,8 +723,10 @@ object AudioHeaderTagParser {
         var genre: String? = null
         var year: Int? = null
         var trackNumber: Int? = null
+        var discNumber: Int? = null
         var durationMs: Long? = null
         var embeddedArt: ByteArray? = null
+        var lyrics: String? = null
         var foundMoov = false
 
         val mvhdIdx = indexOfAscii(data, "mvhd")
@@ -527,8 +773,13 @@ object AudioHeaderTagParser {
                             "\u00A9alb" -> album = String(data, payloadStart, payloadLen, StandardCharsets.UTF_8).trim()
                             "\u00A9gen" -> genre = String(data, payloadStart, payloadLen, StandardCharsets.UTF_8).trim()
                             "\u00A9day" -> year = parseYear(String(data, payloadStart, payloadLen, StandardCharsets.UTF_8))
+                            "\u00A9lyr" -> lyrics = String(data, payloadStart, payloadLen, StandardCharsets.UTF_8).trim()
                             "trkn" -> if (payloadLen >= 4) {
                                 trackNumber = ((data[payloadStart + 2].toInt() and 0xFF) shl 8) or
+                                    (data[payloadStart + 3].toInt() and 0xFF)
+                            }
+                            "disk" -> if (payloadLen >= 4) {
+                                discNumber = ((data[payloadStart + 2].toInt() and 0xFF) shl 8) or
                                     (data[payloadStart + 3].toInt() and 0xFF)
                             }
                             "covr" -> if (embeddedArt == null) {
@@ -554,10 +805,12 @@ object AudioHeaderTagParser {
             genre = genre?.takeIf { it.isNotBlank() },
             year = year,
             trackNumber = trackNumber?.takeIf { it > 0 },
+            discNumber = discNumber?.takeIf { it > 0 },
             durationMs = durationMs,
             audioSpecLabel = codec,
             embeddedArtworkBytes = embeddedArt,
-            needsTailBytes = !isTailChunk && !foundMoov
+            needsTailBytes = !isTailChunk && !foundMoov,
+            lyrics = lyrics?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -598,22 +851,44 @@ object AudioHeaderTagParser {
 
     private fun parseOgg(data: ByteArray): ParsedAudioMetadata {
         val tags = mutableMapOf<String, String>()
-        val opusIdx = indexOfAscii(data, "OpusTags")
-        val vorbisIdx = indexOfBytes(
-            data,
-            byteArrayOf(0x03, 'v'.code.toByte(), 'o'.code.toByte(), 'r'.code.toByte(), 'b'.code.toByte(), 'i'.code.toByte(), 's'.code.toByte())
-        )
-        val spec = when {
-            opusIdx >= 0 -> {
-                parseVorbisCommentBlock(data, opusIdx + 8, data.size - (opusIdx + 8), tags)
-                "OPUS"
+        // Reassemble logical Ogg header packets so multi-page OpusTags / VorbisComment packets
+        // (such as those containing METADATA_BLOCK_PICTURE cover art) parse completely.
+        val packets = reassembleOggHeaderPackets(data)
+        var spec = "OGG"
+        for (pkt in packets) {
+            when {
+                pkt.size >= 8 && startsWithAscii(pkt, 0, "OpusTags") -> {
+                    parseVorbisCommentBlock(pkt, 8, pkt.size - 8, tags)
+                    spec = "OPUS"
+                }
+                pkt.size >= 7 && pkt[0] == 0x03.toByte() && startsWithAscii(pkt, 1, "vorbis") -> {
+                    parseVorbisCommentBlock(pkt, 7, pkt.size - 7, tags)
+                    spec = "OGG • Vorbis"
+                }
             }
-            vorbisIdx >= 0 -> {
-                parseVorbisCommentBlock(data, vorbisIdx + 7, data.size - (vorbisIdx + 7), tags)
-                "OGG • Vorbis"
-            }
-            else -> "OGG"
         }
+        // Fallback flat scan if header pages were truncated
+        if (tags.isEmpty()) {
+            val opusIdx = indexOfAscii(data, "OpusTags")
+            val vorbisIdx = indexOfBytes(
+                data,
+                byteArrayOf(0x03, 'v'.code.toByte(), 'o'.code.toByte(), 'r'.code.toByte(), 'b'.code.toByte(), 'i'.code.toByte(), 's'.code.toByte())
+            )
+            spec = when {
+                opusIdx >= 0 -> {
+                    parseVorbisCommentBlock(data, opusIdx + 8, data.size - (opusIdx + 8), tags)
+                    "OPUS"
+                }
+                vorbisIdx >= 0 -> {
+                    parseVorbisCommentBlock(data, vorbisIdx + 7, data.size - (vorbisIdx + 7), tags)
+                    "OGG • Vorbis"
+                }
+                else -> "OGG"
+            }
+        }
+
+        val embeddedArt = tags["METADATA_BLOCK_PICTURE"]?.let { decodeFlacPictureFromBase64(it) }
+
         return ParsedAudioMetadata(
             title = tags["TITLE"],
             artist = tags["ARTIST"],
@@ -622,8 +897,87 @@ object AudioHeaderTagParser {
             genre = tags["GENRE"],
             year = parseYear(tags["DATE"] ?: tags["YEAR"]),
             trackNumber = parseTrackNumber(tags["TRACKNUMBER"]),
-            audioSpecLabel = spec
+            discNumber = parseDiscNumber(tags["DISCNUMBER"] ?: tags["DISC"]),
+            audioSpecLabel = spec,
+            embeddedArtworkBytes = embeddedArt,
+            lyrics = extractVorbisLyrics(tags)
         )
+    }
+
+    private fun reassembleOggHeaderPackets(data: ByteArray): List<ByteArray> {
+        val packets = mutableListOf<ByteArray>()
+        val current = java.io.ByteArrayOutputStream()
+        var pos = 0
+        while (pos + 27 <= data.size && packets.size < 4) {
+            if (!startsWithAscii(data, pos, "OggS")) break
+            val segCount = data[pos + 26].toInt() and 0xFF
+            val segTableStart = pos + 27
+            val bodyStart = segTableStart + segCount
+            if (bodyStart > data.size) break
+            var bodyPos = bodyStart
+            for (i in 0 until segCount) {
+                val segLen = data[segTableStart + i].toInt() and 0xFF
+                if (bodyPos + segLen > data.size) return packets
+                if (segLen > 0) {
+                    current.write(data, bodyPos, segLen)
+                    bodyPos += segLen
+                }
+                if (segLen < 255) {
+                    packets.add(current.toByteArray())
+                    current.reset()
+                }
+            }
+            pos = bodyPos
+        }
+        return packets
+    }
+
+    private fun decodeFlacPictureFromBase64(base64: String): ByteArray? {
+        val decoded = decodeBase64Strict(base64) ?: return null
+        if (decoded.size < 32) return null
+        var p = 4 // skip picture type
+        val mimeLen = bigEndianInt(decoded, p)
+        p += 4 + mimeLen
+        if (mimeLen < 0 || p + 4 > decoded.size) return null
+        val descLen = bigEndianInt(decoded, p)
+        p += 4 + descLen
+        if (descLen < 0 || p + 20 > decoded.size) return null
+        p += 16 // width, height, depth, indexed colors
+        val imgLen = bigEndianInt(decoded, p)
+        p += 4
+        if (imgLen <= 0 || p + imgLen > decoded.size) return null
+        return decoded.copyOfRange(p, p + imgLen)
+    }
+
+    private fun decodeBase64Strict(input: String): ByteArray? {
+        val clean = input.filter { !it.isWhitespace() }
+        if (clean.isEmpty() || clean.length % 4 != 0) return null
+        val out = java.io.ByteArrayOutputStream((clean.length * 3) / 4)
+        var i = 0
+        while (i < clean.length) {
+            val c0 = base64CharValue(clean[i])
+            val c1 = base64CharValue(clean[i + 1])
+            val c2Char = clean[i + 2]
+            val c3Char = clean[i + 3]
+            val c2 = if (c2Char == '=') 0 else base64CharValue(c2Char)
+            val c3 = if (c3Char == '=') 0 else base64CharValue(c3Char)
+            if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) return null
+            val triple = (c0 shl 18) or (c1 shl 12) or (c2 shl 6) or c3
+            out.write((triple ushr 16) and 0xFF)
+            if (c2Char != '=') out.write((triple ushr 8) and 0xFF)
+            if (c3Char != '=') out.write(triple and 0xFF)
+            i += 4
+        }
+        return out.toByteArray()
+    }
+
+    private fun base64CharValue(ch: Char): Int = when (ch) {
+        in 'A'..'Z' -> ch.code - 'A'.code
+        in 'a'..'z' -> ch.code - 'a'.code + 26
+        in '0'..'9' -> ch.code - '0'.code + 52
+        '+' -> 62
+        '/' -> 63
+        else -> -1
     }
 
     fun parseYear(raw: String?): Int? {
@@ -634,6 +988,13 @@ object AudioHeaderTagParser {
     fun parseTrackNumber(raw: String?): Int? {
         if (raw.isNullOrBlank()) return null
         return raw.substringBefore('/').trim().toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    fun parseDiscNumber(raw: String?): Int? {
+        if (raw.isNullOrBlank()) return null
+        val beforeSlash = raw.substringBefore('/').trim()
+        beforeSlash.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+        return Regex("""\d+""").find(beforeSlash)?.value?.toIntOrNull()?.takeIf { it > 0 }
     }
 
     private fun syncSafeToInt(data: ByteArray, offset: Int): Int =

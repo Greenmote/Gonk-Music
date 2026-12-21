@@ -52,6 +52,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.local.TrackEntity
 import com.example.data.local.WmpVisualizerPreset
 import com.example.playback.AudioSpectrumFrame
@@ -93,6 +96,23 @@ private class WmpVisualizerSimulation {
 
     val embers = Array(36) { FireEmber() }
     private var nextEmberIdx = 0
+
+    // Reusable Path objects eliminate per-frame native Path allocations during Canvas draws
+    val scratchPath1 = Path()
+    val scratchPath2 = Path()
+
+    fun isAtRest(): Boolean {
+        if (energy > 0.004f || bass > 0.004f || mid > 0.004f || treble > 0.004f || beat > 0.004f) {
+            return false
+        }
+        for (i in bands.indices) {
+            if (bands[i] > 0.004f || peaks[i] > 0.004f) return false
+        }
+        for (e in embers) {
+            if (e.life > 0.02f) return false
+        }
+        return true
+    }
 
     fun step(dtSec: Float, isPlaying: Boolean) {
         val dt = dtSec.coerceIn(0.004f, 0.05f)
@@ -206,17 +226,46 @@ internal fun WmpAeroVisualizerPane(
         hasAudioCapturePermission = granted || SystemAudioVisualizerCapture.hasVisualizerPermission(context)
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> isLifecycleStarted = true
+                Lifecycle.Event.ON_STOP -> isLifecycleStarted = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // Automatically request output-mix Visualizer permission once when playing a Spotify track here
-    LaunchedEffect(track.isSpotifyTrack, isPlaying, hasAudioCapturePermission) {
-        if (track.isSpotifyTrack && isPlaying && !hasAudioCapturePermission && !hasAutoPromptedSpotifyAudio) {
+    LaunchedEffect(track.isSpotifyTrack, isPlaying, hasAudioCapturePermission, isLifecycleStarted) {
+        if (isLifecycleStarted && track.isSpotifyTrack && isPlaying && !hasAudioCapturePermission && !hasAutoPromptedSpotifyAudio) {
             hasAutoPromptedSpotifyAudio = true
             visualizerPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    // Attach Android Visualizer(0) to capture real live Spotify Web Playback SDK audio
-    DisposableEffect(track.isSpotifyTrack, isPlaying, hasAudioCapturePermission) {
-        if (track.isSpotifyTrack && isPlaying && hasAudioCapturePermission) {
+    // Register ExoPlayer PCM FFT consumer ONLY while visible in foreground and playing non-Spotify audio
+    DisposableEffect(track.isSpotifyTrack, isPlaying, isLifecycleStarted) {
+        val needsExoPcm = isLifecycleStarted && isPlaying && !track.isSpotifyTrack
+        if (needsExoPcm) {
+            AudioVisualizerBridge.registerConsumer()
+        }
+        onDispose {
+            if (needsExoPcm) {
+                AudioVisualizerBridge.unregisterConsumer()
+            }
+        }
+    }
+
+    // Attach Android Visualizer(0) ONLY while visible in foreground and playing Spotify audio
+    DisposableEffect(track.isSpotifyTrack, isPlaying, hasAudioCapturePermission, isLifecycleStarted) {
+        if (isLifecycleStarted && track.isSpotifyTrack && isPlaying && hasAudioCapturePermission) {
             systemCapture.start()
         } else {
             systemCapture.stop()
@@ -226,15 +275,27 @@ internal fun WmpAeroVisualizerPane(
         }
     }
 
-    LaunchedEffect(isPlaying) {
-        var lastNanos = 0L
+    // Battery-friendly ~30fps animation loop that stops completely (0 fps) when backgrounded or paused & settled
+    LaunchedEffect(isPlaying, isLifecycleStarted) {
+        if (!isLifecycleStarted) return@LaunchedEffect
+        var lastSimNanos = 0L
+        var lastDrawNanos = 0L
+        val targetFrameIntervalNanos = 32_000_000L // ~30 fps
         while (true) {
+            var shouldContinue = true
             withFrameNanos { nowNanos ->
-                val dt = if (lastNanos == 0L) 0.016f else (nowNanos - lastNanos) / 1_000_000_000f
-                lastNanos = nowNanos
-                sim.step(dt, isPlaying)
-                frameTick = nowNanos
+                if (lastDrawNanos == 0L || (nowNanos - lastDrawNanos) >= targetFrameIntervalNanos) {
+                    val dt = if (lastSimNanos == 0L) 0.033f else (nowNanos - lastSimNanos) / 1_000_000_000f
+                    lastSimNanos = nowNanos
+                    lastDrawNanos = nowNanos
+                    sim.step(dt, isPlaying)
+                    frameTick = nowNanos
+                    if (!isPlaying && sim.isAtRest()) {
+                        shouldContinue = false
+                    }
+                }
             }
+            if (!shouldContinue) break
         }
     }
 
@@ -459,7 +520,8 @@ private fun DrawScope.drawWmpAlchemy(
         val rot = sim.simTime * (0.65f - layer * 0.28f) * if (layer % 2 == 0) 1f else -1f
         val symmetry = 4 + layer * 2
 
-        val path = Path()
+        val path = sim.scratchPath1
+        path.rewind()
         for (p in 0..pointCount) {
             val frac = p / pointCount.toFloat()
             val angle = frac * (2.0 * PI).toFloat() + rot
@@ -548,45 +610,55 @@ private fun DrawScope.drawWmpBarsAndPeaks(
         strokeWidth = 1.dp.toPx()
     )
 
+    val barBrush = Brush.verticalGradient(
+        0f to Color(0xFFD8FFF4),
+        0.24f to Color(0xFF4BF2C4),
+        0.62f to palette.glow,
+        1f to palette.deep,
+        startY = floorY - maxBarH,
+        endY = floorY
+    )
+    val reflectBrush = Brush.verticalGradient(
+        colors = listOf(palette.glow.copy(alpha = 0.34f), Color.Transparent),
+        startY = floorY + 2.dp.toPx(),
+        endY = (floorY + maxBarH * 0.30f + 2.dp.toPx()).coerceAtMost(size.height)
+    )
+    val peakCorner = CornerRadius(1.dp.toPx())
+    val minBarH = 2.dp.toPx()
+    val minPeakH = 4.dp.toPx()
+    val peakCapH = 2.5.dp.toPx()
+    val reflectTopY = floorY + 2.dp.toPx()
+    val maxReflectH = (size.height - floorY - 6.dp.toPx()).coerceAtLeast(0f)
+
     for (i in 0 until barCount) {
         val bandIdx = (i * sim.bands.size / barCount).coerceIn(0, sim.bands.lastIndex)
         val level = sim.bands[bandIdx].coerceIn(0f, 1f)
         val peak = sim.peaks[bandIdx].coerceIn(level, 1f)
 
-        val barH = (maxBarH * level).coerceAtLeast(2.dp.toPx())
+        val barH = (maxBarH * level).coerceAtLeast(minBarH)
         val x = padX + i * (barW + gap)
         val topY = floorY - barH
 
-        // Classic WMP Bars vertical emerald -> aqua -> glowing white gradient
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                0f to Color(0xFFD8FFF4),
-                0.24f to Color(0xFF4BF2C4),
-                0.62f to palette.glow,
-                1f to palette.deep
-            ),
+            brush = barBrush,
             topLeft = Offset(x, topY),
             size = Size(barW, barH),
             cornerRadius = corner
         )
 
-        // Authentic WMP gravity-falling floating peak cap
-        val peakY = floorY - (maxBarH * peak).coerceAtLeast(4.dp.toPx()) - 4.dp.toPx()
+        val peakY = floorY - (maxBarH * peak).coerceAtLeast(minPeakH) - minPeakH
         drawRoundRect(
             color = Color.White.copy(alpha = (0.55f + peak * 0.45f).coerceIn(0.45f, 1f)),
             topLeft = Offset(x, peakY),
-            size = Size(barW, 2.5.dp.toPx()),
-            cornerRadius = CornerRadius(1.dp.toPx())
+            size = Size(barW, peakCapH),
+            cornerRadius = peakCorner
         )
 
-        // Glossy mirror floor reflection
-        val reflectH = (barH * 0.30f).coerceAtMost(size.height - floorY - 6.dp.toPx())
+        val reflectH = (barH * 0.30f).coerceAtMost(maxReflectH)
         if (reflectH > 1.5f) {
             drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(palette.glow.copy(alpha = 0.34f), Color.Transparent)
-                ),
-                topLeft = Offset(x, floorY + 2.dp.toPx()),
+                brush = reflectBrush,
+                topLeft = Offset(x, reflectTopY),
                 size = Size(barW, reflectH)
             )
         }
@@ -625,10 +697,12 @@ private fun DrawScope.drawWmpOscilloscope(
         strokeWidth = 1.dp.toPx()
     )
 
-    // Build real PCM waveform path
+    // Build real PCM waveform path reusing scratch paths
     val samples = sim.waveform
-    val mainPath = Path()
-    val ghostPath = Path()
+    val mainPath = sim.scratchPath1
+    val ghostPath = sim.scratchPath2
+    mainPath.rewind()
+    ghostPath.rewind()
     val stepX = size.width / (samples.size - 1).coerceAtLeast(1)
 
     for (i in samples.indices) {
@@ -697,24 +771,29 @@ private fun DrawScope.drawWmpFireStorm(sim: WmpVisualizerSimulation) {
         )
     )
 
-    // Fiery spectrum columns
+    // Fiery spectrum columns using a shared gradient brush per frame
+    val flameBrush = Brush.verticalGradient(
+        0f to Color(0xFFFFF8C2).copy(alpha = 0.95f),
+        0.22f to Color(0xFFFFC424),
+        0.55f to Color(0xFFFF5500),
+        0.88f to Color(0xFFA80D00),
+        1f to Color(0xFF3A0400),
+        startY = baseY - maxFlameH,
+        endY = baseY
+    )
+    val minFlameH = 3.dp.toPx()
+    val flameCorner = CornerRadius(barW * 0.45f)
     for (i in 0 until barCount) {
         val level = sim.bands[i].coerceIn(0f, 1f)
         val flicker = 0.92f + 0.08f * sin(sim.simTime * 18f + i * 1.7f)
-        val flameH = (maxFlameH * level * flicker).coerceAtLeast(3.dp.toPx())
+        val flameH = (maxFlameH * level * flicker).coerceAtLeast(minFlameH)
         val x = padX + i * (barW + gap)
 
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                0f to Color(0xFFFFF8C2).copy(alpha = 0.95f),
-                0.22f to Color(0xFFFFC424),
-                0.55f to Color(0xFFFF5500),
-                0.88f to Color(0xFFA80D00),
-                1f to Color(0xFF3A0400)
-            ),
+            brush = flameBrush,
             topLeft = Offset(x, baseY - flameH),
             size = Size(barW, flameH),
-            cornerRadius = CornerRadius(barW * 0.45f)
+            cornerRadius = flameCorner
         )
     }
 
@@ -783,7 +862,8 @@ private fun DrawScope.drawWmpBattery(
         val ringHue = (sim.huePhase + ring * 44f) % 360f
         val twist = sim.simTime * (1.2f - ring * 0.12f) + progress * 2.2f
 
-        val path = Path()
+        val path = sim.scratchPath1
+        path.rewind()
         for (v in 0..vertices) {
             val angle = (v / vertices.toFloat()) * (2.0 * PI).toFloat() + twist
             val petalMod = if (v % 2 == 0) {
@@ -831,7 +911,8 @@ private fun DrawScope.drawWmpAmbienceAurora(
     // 4 flowing silk aurora ribbons directly shaped by live waveform & FFT bands
     val steps = 48
     for (ribbon in 0 until 4) {
-        val ribbonPath = Path()
+        val ribbonPath = sim.scratchPath1
+        ribbonPath.rewind()
         val baseY = size.height * (0.34f + ribbon * 0.13f)
         val ribbonBand = sim.bands[(ribbon * 6 + 2).coerceIn(0, sim.bands.lastIndex)]
         val amp = size.height * (0.04f + ribbonBand * 0.16f + sim.bass * 0.06f)

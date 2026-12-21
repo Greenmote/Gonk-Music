@@ -1,9 +1,11 @@
 package com.example.data.local
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+@Immutable
 @Entity(
     tableName = "tracks",
     indices = [
@@ -24,6 +26,7 @@ data class TrackEntity(
     val genre: String,
     val year: Int?,
     val trackNumber: Int?,
+    val discNumber: Int? = null,
     val durationMs: Long,
     val sizeBytes: Long,
     val mimeType: String,
@@ -42,22 +45,45 @@ data class TrackEntity(
     val isSpotifyTrack: Boolean
         get() = sourceType == SOURCE_SPOTIFY || fileId.startsWith("spotify:")
 
+    val isPlexTrack: Boolean
+        get() = sourceType == SOURCE_PLEX || fileId.startsWith("plex:")
+
+    val isDownloadedPlexTrack: Boolean
+        get() = isPlexTrack && folderId == PLEX_FOLDER_OFFLINE
+
+    val isSubsonicTrack: Boolean
+        get() = sourceType == SOURCE_SUBSONIC || fileId.startsWith(SUBSONIC_SONG_PREFIX)
+
+    val subsonicSongId: String?
+        get() = if (isSubsonicTrack) {
+            fileId.removePrefix(SUBSONIC_SONG_PREFIX).takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+
     /**
-     * Local tracks are always eligible for Albums and Artists views; Spotify tracks are only
-     * included in Albums and Artists when they belong to a user-saved Spotify album.
+     * Local, Plex, and Subsonic tracks are always eligible for Albums and Artists views; Spotify tracks are
+     * only included in Albums and Artists when they belong to a user-saved Spotify album.
      */
     val isIncludedInAlbumsAndArtists: Boolean
         get() = !isSpotifyTrack || folderId == SPOTIFY_FOLDER_SAVED_ALBUM
 
     companion object {
-        const val CURRENT_METADATA_VERSION = 2
+        const val CURRENT_METADATA_VERSION = 3
         const val SOURCE_LOCAL = "LOCAL"
         const val SOURCE_SPOTIFY = "SPOTIFY"
+        const val SOURCE_PLEX = "PLEX"
+        const val SOURCE_SUBSONIC = "SUBSONIC"
         const val SPOTIFY_FOLDER_LIBRARY = "spotify_library"
         const val SPOTIFY_FOLDER_SAVED_ALBUM = "spotify_saved_album"
+        const val PLEX_FOLDER_STREAM = "plex_stream"
+        const val PLEX_FOLDER_OFFLINE = "plex_offline"
+        const val SUBSONIC_SONG_PREFIX = "subsonic:song:"
+        const val SUBSONIC_FOLDER_STREAM = "subsonic_stream"
     }
 }
 
+@Immutable
 @Entity(
     tableName = "drive_folders",
     indices = [Index("sourceType")]

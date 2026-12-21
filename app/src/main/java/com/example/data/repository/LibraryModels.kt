@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import androidx.compose.runtime.Immutable
 import com.example.data.local.TrackEntity
 
 enum class ScanMode {
@@ -23,6 +24,7 @@ enum class RepeatMode {
     ONE
 }
 
+@Immutable
 data class AlbumSummary(
     val key: String,
     val name: String,
@@ -33,8 +35,27 @@ data class AlbumSummary(
     val folderPath: String,
     val artworkUrl: String?,
     val tracks: List<TrackEntity>
-)
+) {
+    /**
+     * Ordered list of distinct effective disc numbers in this album (defaults untagged tracks to Disc 1).
+     */
+    val distinctDiscNumbers: List<Int>
+        get() = tracks
+            .map { it.discNumber?.takeIf { d -> d > 0 } ?: 1 }
+            .distinct()
+            .sorted()
 
+    val discCount: Int
+        get() = distinctDiscNumbers.size.coerceAtLeast(1)
+
+    /**
+     * True whenever the album spans multiple discs or contains tracks explicitly tagged as Disc 2+.
+     */
+    val showsDiscHeaders: Boolean
+        get() = distinctDiscNumbers.size > 1 || distinctDiscNumbers.any { it > 1 }
+}
+
+@Immutable
 data class ArtistSummary(
     val name: String,
     val genre: String,
@@ -45,6 +66,7 @@ data class ArtistSummary(
     val tracks: List<TrackEntity>
 )
 
+@Immutable
 data class GenreSummary(
     val name: String,
     val trackCount: Int,
@@ -53,13 +75,16 @@ data class GenreSummary(
     val tracks: List<TrackEntity>
 )
 
+@Immutable
 sealed interface SyncStatus {
     data object Idle : SyncStatus
+    @Immutable
     data class Syncing(
         val label: String,
         val processed: Int = 0,
         val total: Int = 0,
         val isEnrichingHeaders: Boolean = false
     ) : SyncStatus
+    @Immutable
     data class Error(val message: String) : SyncStatus
 }

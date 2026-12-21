@@ -12,10 +12,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -36,7 +35,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -44,24 +42,28 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.local.AppInterfaceMode
 import com.example.data.local.TrackEntity
+import com.example.data.repository.AlbumSummary
 import com.example.data.repository.CadenceRepository
 import com.example.data.repository.ScanMode
 import com.example.spotify.SpotifyDiscoveryActions
 import com.example.spotify.SpotifyWebPlaybackHost
-import com.example.ui.components.BottomNavTab
-import com.example.ui.components.CadenceBottomNavBar
-import com.example.ui.components.CadenceNavigationRail
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.PlexDownloadProgressBanner
 import com.example.ui.screens.AlbumDetailScreen
 import com.example.ui.screens.ArtistDetailScreen
 import com.example.ui.screens.IpodModeScreen
 import com.example.ui.screens.MusicLibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.plex.PlexAlbumDownloadDialog
+import com.example.ui.screens.plex.PlexBatchAlbumDownloadDialog
+import com.example.ui.screens.plex.PlexLoginScreen
+import com.example.ui.screens.plex.PlexTrackDownloadDialog
 import com.example.ui.screens.spotify.SpotifyAlbumDetailScreen
 import com.example.ui.screens.spotify.SpotifyArtistDetailScreen
 import com.example.ui.screens.spotify.SpotifyPlaylistDetailScreen
 import com.example.ui.screens.spotify.SpotifySetupScreen
+import com.example.ui.screens.subsonic.SubsonicLoginScreen
 import com.example.ui.screens.wmp.WmpModeScreen
 import com.example.ui.screens.zune.ZuneModeScreen
 import com.example.ui.theme.CadenceTheme
@@ -97,8 +99,11 @@ fun CadenceApp(
 ) {
     val context = LocalContext.current
     val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
-    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
     val spotifyState by viewModel.spotifyState.collectAsStateWithLifecycle()
+    val plexState by viewModel.plexState.collectAsStateWithLifecycle()
+    val subsonicState by viewModel.subsonicState.collectAsStateWithLifecycle()
+    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
 
     val systemDark = isSystemInDarkTheme()
     val isDarkTheme = libraryState.settings.darkThemeOverride ?: systemDark
@@ -111,12 +116,24 @@ fun CadenceApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                viewModel.persistPlaybackSnapshotNow()
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    viewModel.setForegroundActive(true)
+                    viewModel.checkTwoHourAutoRefresh()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    viewModel.persistPlaybackSnapshotNow()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.setForegroundActive(false)
+                    viewModel.persistPlaybackSnapshotNow()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            viewModel.setForegroundActive(false)
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
@@ -143,20 +160,64 @@ fun CadenceApp(
         }
     }
 
-    val requestLocalAudioPermission: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            audioPermLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
-        } else {
-            localFolderPickerLauncher.launch(null)
+    val requestLocalAudioPermission: () -> Unit = remember(audioPermLauncher, localFolderPickerLauncher) {
+        {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                audioPermLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
+            } else {
+                localFolderPickerLauncher.launch(null)
+            }
         }
     }
 
-    val pickLocalFolder: () -> Unit = {
-        localFolderPickerLauncher.launch(null)
+    val pickLocalFolder: () -> Unit = remember(localFolderPickerLauncher) {
+        { localFolderPickerLauncher.launch(null) }
     }
 
-    val openSpotifySetupGuide: () -> Unit = {
-        viewModel.spotifyController.setSetupGuideVisible(true)
+    // Zero-permission Storage Access Framework folder picker for choosing where downloaded songs are saved
+    val plexOfflineFolderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.setPlexOfflineFolderUri(treeUri)
+        }
+    }
+
+    val pickPlexOfflineFolder: () -> Unit = remember(plexOfflineFolderPickerLauncher) {
+        { plexOfflineFolderPickerLauncher.launch(null) }
+    }
+
+    val openSpotifySetupGuide: () -> Unit = remember(viewModel) {
+        { viewModel.spotifyController.setSetupGuideVisible(true) }
+    }
+
+    val openPlexLogin: () -> Unit = remember(viewModel) {
+        { viewModel.plexController.setLoginSheetVisible(true) }
+    }
+
+    val openSubsonicLogin: () -> Unit = remember(viewModel) {
+        { viewModel.subsonicController.setLoginSheetVisible(true) }
+    }
+
+    var longPressedPlexTrack by remember { mutableStateOf<TrackEntity?>(null) }
+    var longPressedPlexAlbum by remember { mutableStateOf<AlbumSummary?>(null) }
+
+    val handleLongPressTrack: (TrackEntity) -> Unit = remember {
+        { track ->
+            if (track.isPlexTrack) {
+                longPressedPlexTrack = track
+            }
+        }
+    }
+
+    var showBatchAlbumDownloadDialog by remember { mutableStateOf(false) }
+
+    val handleLongPressAlbum: (AlbumSummary) -> Unit = remember {
+        { album ->
+            if (album.tracks.any { it.isPlexTrack }) {
+                longPressedPlexAlbum = album
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -175,19 +236,24 @@ fun CadenceApp(
         }
     }
 
-    val playTracksWithPermissionCheck: (List<TrackEntity>, Int, Boolean) -> Unit = { tracks, startIdx, shuffle ->
-        if (!requestedNotificationPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            requestedNotificationPerm = true
-            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    val playTracksWithPermissionCheck: (List<TrackEntity>, Int, Boolean) -> Unit = remember(viewModel, notificationPermLauncher) {
+        { tracks, startIdx, shuffle ->
+            if (!requestedNotificationPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                requestedNotificationPerm = true
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            viewModel.playTracks(tracks, startIdx, shuffle)
         }
-        viewModel.playTracks(tracks, startIdx, shuffle)
     }
 
-    val isSpotifyActive = libraryState.settings.spotifyEnabled && spotifyState.session.isAuthenticated
+    val isSpotifyActive = !libraryState.isOffline &&
+        libraryState.settings.spotifyEnabled &&
+        spotifyState.session.isAuthenticated
 
     val baseSpotifyActions = remember(viewModel, openSpotifySetupGuide) {
         SpotifyDiscoveryActions(
             onSearchCatalog = viewModel::searchSpotifyCatalog,
+            onEnsureHomeLoaded = { viewModel.spotifyController.loadHomeFeed(force = false) },
             onRefreshHome = { viewModel.spotifyController.loadHomeFeed(force = true) },
             onOpenArtist = { artist -> viewModel.spotifyController.openArtistPage(artist) },
             onOpenAlbum = { album -> viewModel.spotifyController.openAlbumPage(album) },
@@ -236,9 +302,11 @@ fun CadenceApp(
         dynamicColor = libraryState.settings.dynamicColorEnabled
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Headless in-app Spotify Web Playback SDK host (active across all 4 UI modes when connected & enabled)
+            // Headless in-app Spotify Web Playback SDK host (mounted only when online, connected & enabled)
             SpotifyWebPlaybackHost(
-                isAuthenticated = spotifyState.session.isAuthenticated && libraryState.settings.spotifyEnabled,
+                isAuthenticated = !libraryState.isOffline &&
+                    spotifyState.session.isAuthenticated &&
+                    libraryState.settings.spotifyEnabled,
                 controller = viewModel.spotifyController.sdkController,
                 onProvideToken = { cb -> viewModel.spotifyController.provideAccessTokenForSdk(cb) },
                 onSdkEvent = { evt -> viewModel.spotifyController.onSdkEvent(evt) }
@@ -249,9 +317,10 @@ fun CadenceApp(
                     Scaffold(
                         snackbarHost = { SnackbarHost(snackbarHostState) }
                     ) { _ ->
+                        val ipodPlaybackState by viewModel.playbackState.collectAsStateWithLifecycle()
                         IpodModeScreen(
                             libraryState = libraryState,
-                            playbackState = playbackState,
+                            playbackState = ipodPlaybackState,
                             chassisColor = libraryState.settings.ipodChassisColor,
                             isDarkMode = isDarkTheme,
                             darkThemeOverride = libraryState.settings.darkThemeOverride,
@@ -262,11 +331,37 @@ fun CadenceApp(
                             spotifyConnected = spotifyState.session.isAuthenticated,
                             spotifyState = spotifyState,
                             spotifyActions = baseSpotifyActions,
+                            plexState = plexState,
+                            plexConnected = plexState.session.isConnected,
+                            plexServerName = plexState.session.serverName,
+                            subsonicState = subsonicState,
+                            lyricsState = lyricsState,
+                            onRetryLyrics = viewModel::retryLoadLyrics,
                             onToggleLocalMusic = viewModel::setLocalMusicEnabled,
                             onToggleSpotify = viewModel::setSpotifyEnabled,
+                            onTogglePlex = viewModel::setPlexEnabled,
+                            onToggleSubsonic = viewModel::setSubsonicEnabled,
                             onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
                             onSelectSpotifyAudioQuality = viewModel::setSpotifyAudioQuality,
+                            onSelectPlexAudioQuality = viewModel::setPlexAudioQuality,
+                            onSelectSubsonicAudioQuality = viewModel::setSubsonicAudioQuality,
+                            onSelectPlexStreamCacheLimit = viewModel::setPlexStreamCacheLimit,
+                            onSelectPlexPreloadCount = viewModel::setPlexPreloadNextCount,
+                            onClearPlexStreamCache = viewModel::clearPlexStreamCache,
+                            onTogglePlexSaveOfflineLocally = viewModel::setPlexSaveOfflineLocally,
+                            onPickPlexOfflineFolder = pickPlexOfflineFolder,
+                            onResetPlexOfflineFolder = viewModel::clearPlexOfflineFolderUri,
+                            onRemoveOfflinePlexTrack = { viewModel.removeOfflinePlexTrackById(it) },
+                            onRemoveOfflinePlexAlbum = viewModel::removeOfflinePlexAlbum,
+                            onClearAllPlexOfflineDownloads = viewModel::clearAllPlexOfflineDownloads,
+                            onOpenBatchDownloadAlbums = { showBatchAlbumDownloadDialog = true },
                             onOpenSpotifySetupGuide = openSpotifySetupGuide,
+                            onOpenPlexLogin = openPlexLogin,
+                            onRescanPlexLibrary = { viewModel.plexController.syncLibrary(force = true) },
+                            onOpenSubsonicLogin = openSubsonicLogin,
+                            onRescanSubsonicLibrary = viewModel::rescanSubsonicLibrary,
+                            onDisconnectSubsonic = { viewModel.subsonicController.disconnect() },
+                            onSelectAlbumSortOrder = viewModel::setAlbumSortOrder,
                             onRescanLocalLibrary = { viewModel.startLocalLibraryScan() },
                             onPickLocalFolder = pickLocalFolder,
                             onRequestLocalAudioPermission = requestLocalAudioPermission,
@@ -277,7 +372,9 @@ fun CadenceApp(
                             onSeekTo = viewModel::seekTo,
                             onToggleShuffle = viewModel::toggleShuffle,
                             onCycleRepeat = viewModel::cycleRepeatMode,
-                            onToggleFavorite = viewModel::toggleFavorite
+                            onToggleFavorite = viewModel::toggleFavorite,
+                            onLongPressTrack = handleLongPressTrack,
+                            onLongPressAlbum = handleLongPressAlbum
                         )
                     }
                 }
@@ -288,7 +385,8 @@ fun CadenceApp(
                     ) { _ ->
                         ZuneModeScreen(
                             libraryState = libraryState,
-                            playbackState = playbackState,
+                            currentTrack = currentTrack,
+                            playbackStateFlow = viewModel.playbackState,
                             zuneAccentColor = libraryState.settings.zuneAccentColor,
                             imageLoader = viewModel.imageLoader,
                             onSelectInterfaceMode = viewModel::setInterfaceMode,
@@ -296,11 +394,36 @@ fun CadenceApp(
                             spotifyConnected = spotifyState.session.isAuthenticated,
                             spotifyState = spotifyState,
                             spotifyActions = baseSpotifyActions,
+                            plexState = plexState,
+                            subsonicState = subsonicState,
+                            lyricsState = lyricsState,
+                            onRetryLyrics = viewModel::retryLoadLyrics,
                             onToggleLocalMusic = viewModel::setLocalMusicEnabled,
                             onToggleSpotify = viewModel::setSpotifyEnabled,
+                            onTogglePlex = viewModel::setPlexEnabled,
+                            onToggleSubsonic = viewModel::setSubsonicEnabled,
                             onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
                             onSelectSpotifyAudioQuality = viewModel::setSpotifyAudioQuality,
+                            onSelectPlexAudioQuality = viewModel::setPlexAudioQuality,
+                            onSelectSubsonicAudioQuality = viewModel::setSubsonicAudioQuality,
+                            onSelectPlexStreamCacheLimit = viewModel::setPlexStreamCacheLimit,
+                            onSelectPlexPreloadCount = viewModel::setPlexPreloadNextCount,
+                            onClearPlexStreamCache = viewModel::clearPlexStreamCache,
+                            onTogglePlexSaveOfflineLocally = viewModel::setPlexSaveOfflineLocally,
+                            onPickPlexOfflineFolder = pickPlexOfflineFolder,
+                            onResetPlexOfflineFolder = viewModel::clearPlexOfflineFolderUri,
+                            onRemoveOfflinePlexTrack = { viewModel.removeOfflinePlexTrackById(it) },
+                            onRemoveOfflinePlexAlbum = viewModel::removeOfflinePlexAlbum,
+                            onClearAllPlexOfflineDownloads = viewModel::clearAllPlexOfflineDownloads,
+                            onOpenBatchDownloadAlbums = { showBatchAlbumDownloadDialog = true },
                             onOpenSpotifySetupGuide = openSpotifySetupGuide,
+                            onOpenPlexLogin = openPlexLogin,
+                            onRescanPlexLibrary = { viewModel.plexController.syncLibrary(force = true) },
+                            onOpenSubsonicLogin = openSubsonicLogin,
+                            onRescanSubsonicLibrary = viewModel::rescanSubsonicLibrary,
+                            onDisconnectSubsonic = { viewModel.subsonicController.disconnect() },
+                            onSelectAlbumSortOrder = viewModel::setAlbumSortOrder,
+                            onSelectDefaultLibraryTab = viewModel::setDefaultLibraryTab,
                             onSelectScanMode = viewModel::setScanMode,
                             onRescanLocalLibrary = { viewModel.startLocalLibraryScan() },
                             onPickLocalFolder = pickLocalFolder,
@@ -313,8 +436,11 @@ fun CadenceApp(
                             onToggleShuffle = viewModel::toggleShuffle,
                             onCycleRepeat = viewModel::cycleRepeatMode,
                             onToggleFavorite = viewModel::toggleFavorite,
+                            onLongPressTrack = handleLongPressTrack,
+                            onLongPressAlbum = handleLongPressAlbum,
                             onJumpToQueueIndex = viewModel::jumpToQueueIndex,
-                            onRemoveFromQueue = viewModel::removeFromQueue
+                            onRemoveFromQueue = viewModel::removeFromQueue,
+                            onReshuffleHome = viewModel::reshuffleHomePicks
                         )
                     }
                 }
@@ -325,7 +451,8 @@ fun CadenceApp(
                     ) { _ ->
                         WmpModeScreen(
                             libraryState = libraryState,
-                            playbackState = playbackState,
+                            currentTrack = currentTrack,
+                            playbackStateFlow = viewModel.playbackState,
                             wmpAeroColor = libraryState.settings.wmpAeroColor,
                             wmpVisualizer = libraryState.settings.wmpVisualizer,
                             imageLoader = viewModel.imageLoader,
@@ -335,11 +462,39 @@ fun CadenceApp(
                             spotifyConnected = spotifyState.session.isAuthenticated,
                             spotifyState = spotifyState,
                             spotifyActions = baseSpotifyActions,
+                            plexState = plexState,
+                            plexConnected = plexState.session.isConnected,
+                            plexServerName = plexState.session.serverName,
+                            plexSyncing = plexState.isSyncingLibrary,
+                            subsonicState = subsonicState,
+                            lyricsState = lyricsState,
+                            onRetryLyrics = viewModel::retryLoadLyrics,
                             onToggleLocalMusic = viewModel::setLocalMusicEnabled,
                             onToggleSpotify = viewModel::setSpotifyEnabled,
+                            onTogglePlex = viewModel::setPlexEnabled,
+                            onToggleSubsonic = viewModel::setSubsonicEnabled,
                             onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
                             onSelectSpotifyAudioQuality = viewModel::setSpotifyAudioQuality,
+                            onSelectPlexAudioQuality = viewModel::setPlexAudioQuality,
+                            onSelectSubsonicAudioQuality = viewModel::setSubsonicAudioQuality,
+                            onSelectPlexStreamCacheLimit = viewModel::setPlexStreamCacheLimit,
+                            onSelectPlexPreloadCount = viewModel::setPlexPreloadNextCount,
+                            onClearPlexStreamCache = viewModel::clearPlexStreamCache,
+                            onTogglePlexSaveOfflineLocally = viewModel::setPlexSaveOfflineLocally,
+                            onPickPlexOfflineFolder = pickPlexOfflineFolder,
+                            onResetPlexOfflineFolder = viewModel::clearPlexOfflineFolderUri,
+                            onRemoveOfflinePlexTrack = { viewModel.removeOfflinePlexTrackById(it) },
+                            onRemoveOfflinePlexAlbum = viewModel::removeOfflinePlexAlbum,
+                            onClearAllPlexOfflineDownloads = viewModel::clearAllPlexOfflineDownloads,
+                            onOpenBatchDownloadAlbums = { showBatchAlbumDownloadDialog = true },
                             onOpenSpotifySetupGuide = openSpotifySetupGuide,
+                            onOpenPlexLogin = openPlexLogin,
+                            onRescanPlexLibrary = { viewModel.plexController.syncLibrary(force = true) },
+                            onOpenSubsonicLogin = openSubsonicLogin,
+                            onRescanSubsonicLibrary = viewModel::rescanSubsonicLibrary,
+                            onDisconnectSubsonic = { viewModel.subsonicController.disconnect() },
+                            onSelectAlbumSortOrder = viewModel::setAlbumSortOrder,
+                            onSelectDefaultLibraryTab = viewModel::setDefaultLibraryTab,
                             onSelectScanMode = viewModel::setScanMode,
                             onRescanLocalLibrary = { viewModel.startLocalLibraryScan() },
                             onPickLocalFolder = pickLocalFolder,
@@ -352,8 +507,11 @@ fun CadenceApp(
                             onToggleShuffle = viewModel::toggleShuffle,
                             onCycleRepeat = viewModel::cycleRepeatMode,
                             onToggleFavorite = viewModel::toggleFavorite,
+                            onLongPressTrack = handleLongPressTrack,
+                            onLongPressAlbum = handleLongPressAlbum,
                             onJumpToQueueIndex = viewModel::jumpToQueueIndex,
-                            onRemoveFromQueue = viewModel::removeFromQueue
+                            onRemoveFromQueue = viewModel::removeFromQueue,
+                            onReshuffleHome = viewModel::reshuffleHomePicks
                         )
                     }
                 }
@@ -363,164 +521,196 @@ fun CadenceApp(
                     val currentRouteName = backStackEntry?.destination?.route.orEmpty()
                     val isSetupScreen = currentRouteName.contains("SetupRoute")
 
-                    val selectedBottomTab = when {
-                        currentRouteName.contains("SettingsRoute") -> BottomNavTab.SETTINGS
-                        else -> BottomNavTab.LIBRARY
-                    }
-
-                    val navigateTopTab: (BottomNavTab) -> Unit = { tab ->
-                        val target: Any = when (tab) {
-                            BottomNavTab.LIBRARY -> LibraryRoute
-                            BottomNavTab.SETTINGS -> SettingsRoute
-                        }
-                        navController.navigate(target) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        bottomBar = {
+                            if (!isSetupScreen && (currentTrack != null || plexState.isDownloading)) {
+                                Column(modifier = Modifier.navigationBarsPadding()) {
+                                    PlexDownloadProgressBanner(
+                                        plexState = plexState,
+                                        modifier = Modifier.padding(
+                                            start = 12.dp,
+                                            end = 12.dp,
+                                            top = 4.dp,
+                                            bottom = if (currentTrack != null) 4.dp else 8.dp
+                                        )
+                                    )
+                                    if (currentTrack != null) {
+                                        ModernMiniPlayerHost(
+                                            viewModel = viewModel,
+                                            onExpand = { isNowPlayingExpanded = true }
+                                        )
+                                    }
+                                }
                             }
-                            launchSingleTop = true
-                            restoreState = true
                         }
-                    }
-
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val useNavRail = maxWidth >= 600.dp && !isSetupScreen
-
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            if (useNavRail) {
-                                CadenceNavigationRail(
-                                    selectedTab = selectedBottomTab,
-                                    onSelectTab = navigateTopTab
+                    ) { innerPadding ->
+                        NavHost(
+                            navController = navController,
+                            startDestination = startDestination,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(bottom = innerPadding.calculateBottomPadding())
+                        ) {
+                            composable<SetupRoute> {
+                                SettingsScreen(
+                                    state = libraryState,
+                                    spotifyState = spotifyState,
+                                    plexState = plexState,
+                                    subsonicState = subsonicState,
+                                    imageLoader = viewModel.imageLoader,
+                                    isDarkTheme = isDarkTheme,
+                                    isStandaloneOnboarding = true,
+                                    onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
+                                    onToggleDynamicColor = viewModel::setDynamicColor,
+                                    onSelectInterfaceMode = viewModel::setInterfaceMode,
+                                    onToggleLocalMusic = viewModel::setLocalMusicEnabled,
+                                    onToggleSpotify = viewModel::setSpotifyEnabled,
+                                    onTogglePlex = viewModel::setPlexEnabled,
+                                    onToggleSubsonic = viewModel::setSubsonicEnabled,
+                                    onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
+                                    onSelectSpotifyAudioQuality = viewModel::setSpotifyAudioQuality,
+                                    onSelectPlexAudioQuality = viewModel::setPlexAudioQuality,
+                                    onSelectSubsonicAudioQuality = viewModel::setSubsonicAudioQuality,
+                                    onSelectPlexStreamCacheLimit = viewModel::setPlexStreamCacheLimit,
+                                    onSelectPlexPreloadCount = viewModel::setPlexPreloadNextCount,
+                                    onClearPlexStreamCache = viewModel::clearPlexStreamCache,
+                                    onTogglePlexSaveOfflineLocally = viewModel::setPlexSaveOfflineLocally,
+                                    onPickPlexOfflineFolder = pickPlexOfflineFolder,
+                                    onResetPlexOfflineFolder = viewModel::clearPlexOfflineFolderUri,
+                                    onRemoveOfflinePlexTrack = { viewModel.removeOfflinePlexTrackById(it) },
+                                    onRemoveOfflinePlexAlbum = viewModel::removeOfflinePlexAlbum,
+                                    onClearAllPlexOfflineDownloads = viewModel::clearAllPlexOfflineDownloads,
+                                    onOpenBatchDownloadAlbums = { showBatchAlbumDownloadDialog = true },
+                                    onOpenSpotifySetupGuide = openSpotifySetupGuide,
+                                    onDisconnectSpotify = { viewModel.spotifyController.signOut() },
+                                    onOpenPlexLogin = openPlexLogin,
+                                    onRescanPlexLibrary = { viewModel.plexController.syncLibrary(force = true) },
+                                    onDisconnectPlex = { viewModel.plexController.signOut() },
+                                    onOpenSubsonicLogin = openSubsonicLogin,
+                                    onRescanSubsonicLibrary = viewModel::rescanSubsonicLibrary,
+                                    onDisconnectSubsonic = { viewModel.subsonicController.disconnect() },
+                                    onSelectAlbumSortOrder = viewModel::setAlbumSortOrder,
+                                    onSelectDefaultLibraryTab = viewModel::setDefaultLibraryTab,
+                                    onRequestLocalAudioPermission = requestLocalAudioPermission,
+                                    onPickLocalFolder = pickLocalFolder,
+                                    onRemoveLocalTreeUri = viewModel::removeLocalFolderTreeUri,
+                                    onSelectScanMode = viewModel::setScanMode,
+                                    onToggleFolderSelection = viewModel::toggleFolderSelection,
+                                    onRefreshFolders = viewModel::refreshFolders,
+                                    onStartScan = {
+                                        viewModel.startLocalLibraryScan(navigateToLibraryAfter = true)
+                                    },
+                                    onDeepHeaderScan = { viewModel.launchLocalMetadataEnrichment(forceResync = true) },
+                                    onContinueToLibrary = viewModel::completeOnboardingWithoutScan
                                 )
                             }
 
-                            Scaffold(
-                                modifier = Modifier.weight(1f),
-                                snackbarHost = { SnackbarHost(snackbarHostState) },
-                                bottomBar = {
-                                    if (!isSetupScreen) {
-                                        Column {
-                                            if (playbackState.currentTrack != null) {
-                                                MiniPlayerBar(
-                                                    playbackState = playbackState,
-                                                    imageLoader = viewModel.imageLoader,
-                                                    onTogglePlayPause = viewModel::togglePlayPause,
-                                                    onSkipNext = viewModel::skipNext,
-                                                    onExpand = { isNowPlayingExpanded = true }
-                                                )
-                                            }
-                                            if (!useNavRail) {
-                                                CadenceBottomNavBar(
-                                                    selectedTab = selectedBottomTab,
-                                                    onSelectTab = navigateTopTab
-                                                )
-                                            }
+                            composable<LibraryRoute> {
+                                MusicLibraryScreen(
+                                    state = libraryState,
+                                    currentTrack = currentTrack,
+                                    spotifyState = spotifyState,
+                                    isSpotifyActive = isSpotifyActive,
+                                    spotifyActions = modernSpotifyActions,
+                                    imageLoader = viewModel.imageLoader,
+                                    onSelectTab = viewModel::selectLibraryTab,
+                                    onToggleSearch = viewModel::setSearchActive,
+                                    onSearchQueryChange = viewModel::updateSearchQuery,
+                                    onOpenSettings = {
+                                        viewModel.refreshPlexStreamCacheStats()
+                                        navController.navigate(SettingsRoute) { launchSingleTop = true }
+                                    },
+                                    onOpenFolders = {
+                                        navController.navigate(SettingsRoute) { launchSingleTop = true }
+                                    },
+                                    onScanAllAudio = {
+                                        val canReadLocal = libraryState.hasLocalAudioPermission ||
+                                            libraryState.settings.localTreeUris.isNotEmpty()
+                                        if (canReadLocal) {
+                                            viewModel.startLocalLibraryScan(overrideMode = ScanMode.FULL_SCAN)
+                                        } else {
+                                            requestLocalAudioPermission()
                                         }
-                                    }
-                                }
-                            ) { innerPadding ->
-                                NavHost(
-                                    navController = navController,
-                                    startDestination = startDestination,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(bottom = innerPadding.calculateBottomPadding())
-                                ) {
-                                    composable<SetupRoute> {
-                                        SettingsScreen(
-                                            state = libraryState,
-                                            spotifyState = spotifyState,
-                                            isDarkTheme = isDarkTheme,
-                                            isStandaloneOnboarding = true,
-                                            onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
-                                            onToggleDynamicColor = viewModel::setDynamicColor,
-                                            onSelectInterfaceMode = viewModel::setInterfaceMode,
-                                            onToggleLocalMusic = viewModel::setLocalMusicEnabled,
-                                            onToggleSpotify = viewModel::setSpotifyEnabled,
-                                            onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
-                                            onSelectSpotifyAudioQuality = viewModel::setSpotifyAudioQuality,
-                                            onOpenSpotifySetupGuide = openSpotifySetupGuide,
-                                            onDisconnectSpotify = { viewModel.spotifyController.signOut() },
-                                            onRequestLocalAudioPermission = requestLocalAudioPermission,
-                                            onPickLocalFolder = pickLocalFolder,
-                                            onRemoveLocalTreeUri = viewModel::removeLocalFolderTreeUri,
-                                            onSelectScanMode = viewModel::setScanMode,
-                                            onToggleFolderSelection = viewModel::toggleFolderSelection,
-                                            onRefreshFolders = viewModel::refreshFolders,
-                                            onStartScan = {
-                                                viewModel.startLocalLibraryScan(navigateToLibraryAfter = true)
-                                            },
-                                            onDeepHeaderScan = { viewModel.launchLocalMetadataEnrichment(forceResync = true) },
-                                            onContinueToLibrary = viewModel::completeOnboardingWithoutScan
-                                        )
-                                    }
+                                    },
+                                    onOpenAlbum = { albumKey ->
+                                        navController.navigate(AlbumDetailRoute(albumKey))
+                                    },
+                                    onOpenArtist = { artistName ->
+                                        navController.navigate(ArtistDetailRoute(artistName))
+                                    },
+                                    onPlayTracks = playTracksWithPermissionCheck,
+                                    onPlayNext = viewModel::playNextInQueue,
+                                    onAddToQueue = viewModel::appendToQueue,
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onLongPressTrack = handleLongPressTrack,
+                                    onLongPressAlbum = handleLongPressAlbum,
+                                    onDownloadPlexTrack = handleLongPressTrack,
+                                    onRemovePlexDownload = viewModel::removePlexTrackDownload,
+                                    onReshuffleHome = viewModel::reshuffleHomePicks
+                                )
+                            }
 
-                                    composable<LibraryRoute> {
-                                        MusicLibraryScreen(
-                                            state = libraryState,
-                                            playbackState = playbackState,
-                                            spotifyState = spotifyState,
-                                            isSpotifyActive = isSpotifyActive,
-                                            spotifyActions = modernSpotifyActions,
-                                            imageLoader = viewModel.imageLoader,
-                                            onSelectTab = viewModel::selectLibraryTab,
-                                            onToggleSearch = viewModel::setSearchActive,
-                                            onSearchQueryChange = viewModel::updateSearchQuery,
-                                            onOpenFolders = { navigateTopTab(BottomNavTab.SETTINGS) },
-                                            onScanAllAudio = {
-                                                val canReadLocal = libraryState.hasLocalAudioPermission ||
-                                                    libraryState.settings.localTreeUris.isNotEmpty()
-                                                if (canReadLocal) {
-                                                    viewModel.startLocalLibraryScan(overrideMode = ScanMode.FULL_SCAN)
-                                                } else {
-                                                    requestLocalAudioPermission()
-                                                }
-                                            },
-                                            onOpenAlbum = { albumKey ->
-                                                navController.navigate(AlbumDetailRoute(albumKey))
-                                            },
-                                            onOpenArtist = { artistName ->
-                                                navController.navigate(ArtistDetailRoute(artistName))
-                                            },
-                                            onPlayTracks = playTracksWithPermissionCheck,
-                                            onPlayNext = viewModel::playNextInQueue,
-                                            onAddToQueue = viewModel::appendToQueue,
-                                            onToggleFavorite = viewModel::toggleFavorite
-                                        )
-                                    }
-
-                                    composable<SettingsRoute> {
-                                        SettingsScreen(
-                                            state = libraryState,
-                                            spotifyState = spotifyState,
-                                            isDarkTheme = isDarkTheme,
-                                            isStandaloneOnboarding = false,
-                                            onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
-                                            onToggleDynamicColor = viewModel::setDynamicColor,
-                                            onSelectInterfaceMode = viewModel::setInterfaceMode,
-                                            onToggleLocalMusic = viewModel::setLocalMusicEnabled,
-                                            onToggleSpotify = viewModel::setSpotifyEnabled,
-                                            onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
-                                            onSelectSpotifyAudioQuality = viewModel::setSpotifyAudioQuality,
-                                            onOpenSpotifySetupGuide = openSpotifySetupGuide,
-                                            onDisconnectSpotify = { viewModel.spotifyController.signOut() },
-                                            onRequestLocalAudioPermission = requestLocalAudioPermission,
-                                            onPickLocalFolder = pickLocalFolder,
-                                            onRemoveLocalTreeUri = viewModel::removeLocalFolderTreeUri,
-                                            onSelectScanMode = viewModel::setScanMode,
-                                            onToggleFolderSelection = viewModel::toggleFolderSelection,
-                                            onRefreshFolders = viewModel::refreshFolders,
-                                            onStartScan = { viewModel.startLocalLibraryScan() },
-                                            onDeepHeaderScan = { viewModel.launchLocalMetadataEnrichment(forceResync = true) },
-                                            onContinueToLibrary = { navigateTopTab(BottomNavTab.LIBRARY) }
-                                        )
-                                    }
+                            composable<SettingsRoute> {
+                                SettingsScreen(
+                                    state = libraryState,
+                                    spotifyState = spotifyState,
+                                    plexState = plexState,
+                                    subsonicState = subsonicState,
+                                    imageLoader = viewModel.imageLoader,
+                                    isDarkTheme = isDarkTheme,
+                                    isStandaloneOnboarding = false,
+                                    onBack = { navController.popBackStack() },
+                                    onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
+                                    onToggleDynamicColor = viewModel::setDynamicColor,
+                                    onSelectInterfaceMode = viewModel::setInterfaceMode,
+                                    onToggleLocalMusic = viewModel::setLocalMusicEnabled,
+                                    onToggleSpotify = viewModel::setSpotifyEnabled,
+                                    onTogglePlex = viewModel::setPlexEnabled,
+                                    onToggleSubsonic = viewModel::setSubsonicEnabled,
+                                    onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
+                                    onSelectSpotifyAudioQuality = viewModel::setSpotifyAudioQuality,
+                                    onSelectPlexAudioQuality = viewModel::setPlexAudioQuality,
+                                    onSelectSubsonicAudioQuality = viewModel::setSubsonicAudioQuality,
+                                    onSelectPlexStreamCacheLimit = viewModel::setPlexStreamCacheLimit,
+                                    onSelectPlexPreloadCount = viewModel::setPlexPreloadNextCount,
+                                    onClearPlexStreamCache = viewModel::clearPlexStreamCache,
+                                    onTogglePlexSaveOfflineLocally = viewModel::setPlexSaveOfflineLocally,
+                                    onPickPlexOfflineFolder = pickPlexOfflineFolder,
+                                    onResetPlexOfflineFolder = viewModel::clearPlexOfflineFolderUri,
+                                    onRemoveOfflinePlexTrack = { viewModel.removeOfflinePlexTrackById(it) },
+                                    onRemoveOfflinePlexAlbum = viewModel::removeOfflinePlexAlbum,
+                                    onClearAllPlexOfflineDownloads = viewModel::clearAllPlexOfflineDownloads,
+                                    onOpenBatchDownloadAlbums = { showBatchAlbumDownloadDialog = true },
+                                    onOpenSpotifySetupGuide = openSpotifySetupGuide,
+                                    onDisconnectSpotify = { viewModel.spotifyController.signOut() },
+                                    onOpenPlexLogin = openPlexLogin,
+                                    onRescanPlexLibrary = { viewModel.plexController.syncLibrary(force = true) },
+                                    onDisconnectPlex = { viewModel.plexController.signOut() },
+                                    onOpenSubsonicLogin = openSubsonicLogin,
+                                    onRescanSubsonicLibrary = viewModel::rescanSubsonicLibrary,
+                                    onDisconnectSubsonic = { viewModel.subsonicController.disconnect() },
+                                    onSelectAlbumSortOrder = viewModel::setAlbumSortOrder,
+                                    onSelectDefaultLibraryTab = viewModel::setDefaultLibraryTab,
+                                    onRequestLocalAudioPermission = requestLocalAudioPermission,
+                                    onPickLocalFolder = pickLocalFolder,
+                                    onRemoveLocalTreeUri = viewModel::removeLocalFolderTreeUri,
+                                    onSelectScanMode = viewModel::setScanMode,
+                                    onToggleFolderSelection = viewModel::toggleFolderSelection,
+                                    onRefreshFolders = viewModel::refreshFolders,
+                                    onStartScan = { viewModel.startLocalLibraryScan() },
+                                    onDeepHeaderScan = { viewModel.launchLocalMetadataEnrichment(forceResync = true) },
+                                    onContinueToLibrary = { navController.popBackStack() }
+                                )
+                            }
 
                                     composable<AlbumDetailRoute> { entry ->
                                         val route = entry.toRoute<AlbumDetailRoute>()
                                         val album = libraryState.albums.firstOrNull { it.key == route.albumKey }
                                         AlbumDetailScreen(
                                             album = album,
-                                            playbackState = playbackState,
+                                            currentTrackId = currentTrack?.fileId,
                                             imageLoader = viewModel.imageLoader,
                                             onBack = { navController.popBackStack() },
                                             onOpenArtist = { artistName ->
@@ -529,7 +719,11 @@ fun CadenceApp(
                                             onPlayTracks = playTracksWithPermissionCheck,
                                             onPlayNext = viewModel::playNextInQueue,
                                             onAddToQueue = viewModel::appendToQueue,
-                                            onToggleFavorite = viewModel::toggleFavorite
+                                            onToggleFavorite = viewModel::toggleFavorite,
+                                            onLongPressTrack = handleLongPressTrack,
+                                            onLongPressAlbum = handleLongPressAlbum,
+                                            onDownloadPlexTrack = handleLongPressTrack,
+                                            onRemovePlexDownload = viewModel::removePlexTrackDownload
                                         )
                                     }
 
@@ -548,7 +742,8 @@ fun CadenceApp(
                                             },
                                             onShuffleArtist = { tracks ->
                                                 playTracksWithPermissionCheck(tracks, 0, true)
-                                            }
+                                            },
+                                            onLongPressAlbum = handleLongPressAlbum
                                         )
                                     }
 
@@ -558,7 +753,7 @@ fun CadenceApp(
                                         }
                                         SpotifyArtistDetailScreen(
                                             spotifyState = spotifyState,
-                                            currentTrackId = playbackState.currentTrack?.fileId,
+                                            currentTrackId = currentTrack?.fileId,
                                             imageLoader = viewModel.imageLoader,
                                             actions = modernSpotifyActions,
                                             onBack = { navController.popBackStack() }
@@ -571,7 +766,7 @@ fun CadenceApp(
                                         }
                                         SpotifyAlbumDetailScreen(
                                             spotifyState = spotifyState,
-                                            currentTrackId = playbackState.currentTrack?.fileId,
+                                            currentTrackId = currentTrack?.fileId,
                                             imageLoader = viewModel.imageLoader,
                                             actions = modernSpotifyActions,
                                             onBack = { navController.popBackStack() }
@@ -584,7 +779,7 @@ fun CadenceApp(
                                         }
                                         SpotifyPlaylistDetailScreen(
                                             spotifyState = spotifyState,
-                                            currentTrackId = playbackState.currentTrack?.fileId,
+                                            currentTrackId = currentTrack?.fileId,
                                             imageLoader = viewModel.imageLoader,
                                             actions = modernSpotifyActions,
                                             onBack = { navController.popBackStack() }
@@ -592,17 +787,17 @@ fun CadenceApp(
                                     }
                                 }
                             }
-                        }
-                    }
 
                     // Full-Screen Expandable Now Playing Overlay (Modern App)
                     AnimatedVisibility(
-                        visible = isNowPlayingExpanded && playbackState.currentTrack != null,
+                        visible = isNowPlayingExpanded && currentTrack != null,
                         enter = slideInVertically(animationSpec = tween(320)) { it },
                         exit = slideOutVertically(animationSpec = tween(240)) { it }
                     ) {
+                        val livePlaybackState by viewModel.playbackState.collectAsStateWithLifecycle()
                         NowPlayingScreen(
-                            playbackState = playbackState,
+                            playbackState = livePlaybackState,
+                            lyricsState = lyricsState,
                             imageLoader = viewModel.imageLoader,
                             onCollapse = { isNowPlayingExpanded = false },
                             onSeekTo = viewModel::seekTo,
@@ -612,6 +807,7 @@ fun CadenceApp(
                             onToggleShuffle = viewModel::toggleShuffle,
                             onCycleRepeat = viewModel::cycleRepeatMode,
                             onToggleFavorite = viewModel::toggleFavorite,
+                            onRetryLyrics = viewModel::retryLoadLyrics,
                             onJumpToQueueIndex = viewModel::jumpToQueueIndex,
                             onRemoveFromQueue = viewModel::removeFromQueue,
                             onRefreshOutputDevice = viewModel::refreshOutputDevice
@@ -648,6 +844,127 @@ fun CadenceApp(
                     onDisconnect = { viewModel.spotifyController.signOut() }
                 )
             }
+
+            // Full-Screen Plex Media Server Login & Server Picker Overlay (accessible from ALL 4 UI modes)
+            AnimatedVisibility(
+                visible = plexState.showLoginSheet,
+                enter = slideInVertically(animationSpec = tween(280)) { it },
+                exit = slideOutVertically(animationSpec = tween(220)) { it }
+            ) {
+                BackHandler {
+                    viewModel.plexController.setLoginSheetVisible(false)
+                }
+                PlexLoginScreen(
+                    state = plexState,
+                    onBack = { viewModel.plexController.setLoginSheetVisible(false) },
+                    onStartPlexTvSignIn = {
+                        viewModel.plexController.startPlexTvSignIn { authUri ->
+                            runCatching {
+                                val browserIntent = Intent(Intent.ACTION_VIEW, authUri).apply {
+                                    addCategory(Intent.CATEGORY_BROWSABLE)
+                                }
+                                context.startActivity(browserIntent)
+                            }
+                        }
+                    },
+                    onCancelPlexTvSignIn = { viewModel.plexController.cancelPlexTvSignIn() },
+                    onRefreshServers = { viewModel.plexController.refreshAvailableServers() },
+                    onSelectServer = { server -> viewModel.plexController.selectServer(server) },
+                    onConnectDirectServer = { url, token ->
+                        viewModel.plexController.connectDirectServer(url, token)
+                    },
+                    onSyncLibrary = { viewModel.plexController.syncLibrary(force = true) },
+                    onDisconnect = { viewModel.plexController.signOut() }
+                )
+            }
+
+            // Full-Screen Subsonic / Navidrome Server Login & Quality Overlay (accessible from ALL 4 UI modes)
+            AnimatedVisibility(
+                visible = subsonicState.showLoginSheet,
+                enter = slideInVertically(animationSpec = tween(280)) { it },
+                exit = slideOutVertically(animationSpec = tween(220)) { it }
+            ) {
+                BackHandler {
+                    viewModel.subsonicController.setLoginSheetVisible(false)
+                }
+                SubsonicLoginScreen(
+                    state = subsonicState,
+                    audioQuality = libraryState.settings.subsonicAudioQuality,
+                    onConnect = { serverUrl, username, password ->
+                        viewModel.setSubsonicEnabled(true)
+                        viewModel.subsonicController.connect(serverUrl, username, password)
+                    },
+                    onRescanLibrary = viewModel::rescanSubsonicLibrary,
+                    onSetAudioQuality = viewModel::setSubsonicAudioQuality,
+                    onDisconnect = { viewModel.subsonicController.disconnect() },
+                    onClose = { viewModel.subsonicController.setLoginSheetVisible(false) }
+                )
+            }
+
+            // Long-press Plex song offline download dialog (shared across all 4 UI modes)
+            longPressedPlexTrack?.let { track ->
+                val isDownloaded = track.fileId in plexState.downloadedTrackIds || track.isDownloadedPlexTrack
+                val isDownloading = track.fileId in plexState.downloadingTrackIds
+                PlexTrackDownloadDialog(
+                    track = track,
+                    isDownloaded = isDownloaded,
+                    isDownloading = isDownloading,
+                    defaultQuality = libraryState.settings.plexAudioQuality,
+                    defaultFormat = libraryState.settings.plexDownloadFormat,
+                    onDismiss = { longPressedPlexTrack = null },
+                    onDownload = { quality, format -> viewModel.downloadPlexTrack(track, quality, format) },
+                    onRemoveDownload = { viewModel.removePlexTrackDownload(track) },
+                    onPlayNow = { playTracksWithPermissionCheck(listOf(track), 0, false) },
+                    onPlayNext = { viewModel.playNextInQueue(track) },
+                    onAddToQueue = { viewModel.appendToQueue(track) }
+                )
+            }
+
+            // Long-press Plex album offline download dialog (shared across all 4 UI modes)
+            longPressedPlexAlbum?.let { album ->
+                PlexAlbumDownloadDialog(
+                    album = album,
+                    downloadedTrackIds = plexState.downloadedTrackIds,
+                    downloadingTrackIds = plexState.downloadingTrackIds,
+                    defaultQuality = libraryState.settings.plexAudioQuality,
+                    defaultFormat = libraryState.settings.plexDownloadFormat,
+                    onDismiss = { longPressedPlexAlbum = null },
+                    onDownloadAlbum = { quality, format -> viewModel.downloadPlexAlbum(album, quality, format) },
+                    onRemoveAlbumDownloads = { viewModel.removePlexAlbumDownloads(album) },
+                    onPlayAlbum = { playTracksWithPermissionCheck(album.tracks, 0, false) }
+                )
+            }
+
+            // Batch download multiple Plex albums from Settings (shared across all 4 UI modes)
+            if (showBatchAlbumDownloadDialog) {
+                PlexBatchAlbumDownloadDialog(
+                    albums = libraryState.albums,
+                    plexState = plexState,
+                    imageLoader = viewModel.imageLoader,
+                    defaultQuality = libraryState.settings.plexAudioQuality,
+                    defaultFormat = libraryState.settings.plexDownloadFormat,
+                    onDismiss = { showBatchAlbumDownloadDialog = false },
+                    onDownloadAlbums = { albums, quality, format ->
+                        viewModel.downloadPlexAlbums(albums, quality, format)
+                    },
+                    onCancelActiveDownloads = viewModel::cancelPlexDownloads
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun ModernMiniPlayerHost(
+    viewModel: CadenceViewModel,
+    onExpand: () -> Unit
+) {
+    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    MiniPlayerBar(
+        playbackState = playbackState,
+        imageLoader = viewModel.imageLoader,
+        onTogglePlayPause = viewModel::togglePlayPause,
+        onSkipNext = viewModel::skipNext,
+        onExpand = onExpand
+    )
 }

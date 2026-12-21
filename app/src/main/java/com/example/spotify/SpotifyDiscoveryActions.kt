@@ -9,6 +9,7 @@ import androidx.compose.runtime.Immutable
 @Immutable
 data class SpotifyDiscoveryActions(
     val onSearchCatalog: (String) -> Unit = {},
+    val onEnsureHomeLoaded: () -> Unit = {},
     val onRefreshHome: () -> Unit = {},
     val onOpenArtist: (SpotifyArtistItem) -> Unit = {},
     val onOpenAlbum: (SpotifyAlbumItem) -> Unit = {},

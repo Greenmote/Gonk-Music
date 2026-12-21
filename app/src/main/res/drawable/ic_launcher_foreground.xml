@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_ipod_wheel_art"
+        android:drawable="@drawable/ic_gonk_music_icon"
         android:gravity="center" />
 </layer-list>

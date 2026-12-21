@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.data.local.AlbumSortOrder
 import com.example.data.local.CadenceDao
 import com.example.data.local.CadencePreferences
 import com.example.data.local.CadenceSettings
@@ -112,11 +113,15 @@ class CadenceRepository(
         fun albumKeyFor(artist: String, album: String): String =
             "${normalizeArtistKey(artist)}::${album.trim().lowercase()}"
 
-        fun buildAlbums(tracks: List<TrackEntity>): List<AlbumSummary> {
-            return tracks.groupBy { albumKeyFor(primaryArtistFor(it), it.album) }
+        fun buildAlbums(
+            tracks: List<TrackEntity>,
+            sortOrder: AlbumSortOrder = AlbumSortOrder.BY_NAME
+        ): List<AlbumSummary> {
+            val summaries = tracks.groupBy { albumKeyFor(primaryArtistFor(it), it.album) }
                 .map { (key, group) ->
                     val sorted = group.sortedWith(
-                        compareBy<TrackEntity> { it.trackNumber ?: Int.MAX_VALUE }
+                        compareBy<TrackEntity> { it.discNumber?.takeIf { d -> d > 0 } ?: 1 }
+                            .thenBy { it.trackNumber ?: Int.MAX_VALUE }
                             .thenBy { it.title.lowercase() }
                     )
                     val first = sorted.first()
@@ -142,20 +147,33 @@ class CadenceRepository(
                         tracks = sorted
                     )
                 }
-                .sortedWith(
+
+            return when (sortOrder) {
+                AlbumSortOrder.BY_NAME -> summaries.sortedWith(
                     compareBy<AlbumSummary> { it.name.equals("Unknown Album", ignoreCase = true) }
                         .thenBy { it.name.lowercase() }
+                        .thenBy { it.artist.lowercase() }
                 )
+                AlbumSortOrder.BY_ARTIST -> summaries.sortedWith(
+                    compareBy<AlbumSummary> { it.artist.equals("Unknown Artist", ignoreCase = true) }
+                        .thenBy { it.artist.lowercase() }
+                        .thenBy { it.year ?: Int.MAX_VALUE }
+                        .thenBy { it.name.lowercase() }
+                )
+            }
         }
 
-        fun buildArtists(tracks: List<TrackEntity>): List<ArtistSummary> {
+        fun buildArtists(
+            tracks: List<TrackEntity>,
+            albumSortOrder: AlbumSortOrder = AlbumSortOrder.BY_NAME
+        ): List<ArtistSummary> {
             return tracks.groupBy { normalizeArtistKey(primaryArtistFor(it)) }
                 .map { (_, group) ->
                     val displayName = pickCanonicalDisplayName(
                         group.map { primaryArtistFor(it) },
                         fallback = "Unknown Artist"
                     )
-                    val artistAlbums = buildAlbums(group)
+                    val artistAlbums = buildAlbums(group, albumSortOrder)
                     val topGenre = group
                         .map { it.genre.trim() }
                         .filter {
@@ -176,6 +194,7 @@ class CadenceRepository(
                         albums = artistAlbums,
                         tracks = group.sortedWith(
                             compareBy<TrackEntity> { it.album.lowercase() }
+                                .thenBy { it.discNumber?.takeIf { d -> d > 0 } ?: 1 }
                                 .thenBy { it.trackNumber ?: Int.MAX_VALUE }
                                 .thenBy { it.title.lowercase() }
                         )

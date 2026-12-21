@@ -1082,11 +1082,12 @@ internal fun WmpAeroGlossyButton(
 }
 
 /**
- * Iconic Windows Media Player 12 Live-Blurred Translucent Aero Glass Transport Dock:
- * - Tappable album art thumbnail + track title/artist + mono elapsed/total time
- * - Authentic WMP 12 carved glass seek bar with luminous aqua progress fill & pill-gem thumb
- * - Iconic WMP 12 joined "Winged Play Cluster": a single seamless glass capsule cradle housing
- *   Previous & Next with the larger protruding 3D Sapphire Crystal Play/Pause Orb centered over it!
+ * Windows Media Player 12 Live-Blurred Translucent Aero Glass Transport Dock:
+ * - On Library / Detail / Settings pages: compact single row with tappable album art + song title/artist
+ *   on the left and the enlarged joined Winged Play/Previous/Next cluster on the right.
+ * - On Now Playing: hides artwork and song metadata (already displayed in the main stage) and embeds
+ *   the recessed glass progress bar, elapsed/remaining track progress, Shuffle, enlarged joined
+ *   Winged Play/Previous/Next cluster, and Repeat directly inside the Aero Glass footer.
  */
 @Composable
 internal fun WmpTransportDock(
@@ -1094,6 +1095,7 @@ internal fun WmpTransportDock(
     playbackState: PlaybackUiState,
     palette: WmpAeroPalette,
     imageLoader: ImageLoader,
+    isNowPlaying: Boolean,
     onSeekTo: (Long) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -1103,6 +1105,7 @@ internal fun WmpTransportDock(
     onOpenNowPlaying: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val track = playbackState.currentTrack
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     val displayFraction = if (isScrubbing) scrubFraction else playbackState.progressFraction
@@ -1111,7 +1114,8 @@ internal fun WmpTransportDock(
     } else {
         playbackState.positionMs
     }
-    val track = playbackState.currentTrack
+    val remainingMs = (playbackState.durationMs - displayPosMs).coerceAtLeast(0L)
+
     val titleInteractionSource = remember { MutableInteractionSource() }
     val isTitlePressed by titleInteractionSource.collectIsPressedAsState()
     val isTitleHovered by titleInteractionSource.collectIsHoveredAsState()
@@ -1129,61 +1133,195 @@ internal fun WmpTransportDock(
             .fillMaxWidth()
             .testTag("wmp_transport_dock")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-        ) {
-            // Tappable album art + track name strip (opens full-screen Now Playing player) + elapsed/total timestamp
-            Row(
+        if (isNowPlaying) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .hoverable(titleInteractionSource)
-                    .drawBehind {
-                        if (track != null && (isTitlePressed || isTitleHovered)) {
-                            drawRoundRect(
-                                color = Color.White.copy(alpha = if (isTitlePressed) 0.22f else 0.12f),
-                                cornerRadius = CornerRadius(4.dp.toPx())
-                            )
-                        }
-                    }
-                    .clickable(
-                        enabled = track != null,
-                        interactionSource = titleInteractionSource,
-                        indication = null,
-                        onClick = onOpenNowPlaying
-                    )
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                    .testTag("wmp_dock_track_title"),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
-                if (track != null) {
-                    val artShape = RoundedCornerShape(4.dp)
-                    Box(
+                WmpAeroProgressBar(
+                    progress = displayFraction.coerceIn(0f, 1f),
+                    enabled = track != null && playbackState.durationMs > 0L,
+                    isScrubbing = isScrubbing,
+                    palette = palette,
+                    onScrubStartOrMove = { fraction ->
+                        isScrubbing = true
+                        scrubFraction = fraction
+                    },
+                    onScrubCommit = { fraction ->
+                        if (playbackState.durationMs > 0L) {
+                            onSeekTo((fraction * playbackState.durationMs).toLong())
+                        }
+                        isScrubbing = false
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wmp_dock_scrubber")
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = formatDuration(displayPosMs),
+                        style = TextStyle(
+                            fontFamily = SplineSansMonoFamily,
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.94f),
+                            shadow = WmpAeroGlassTextShadow
+                        )
+                    )
+                    Text(
+                        text = if (playbackState.durationMs > 0L) {
+                            "-${formatDuration(remainingMs)} / ${formatDuration(playbackState.durationMs)}"
+                        } else {
+                            "0:00"
+                        },
+                        style = TextStyle(
+                            fontFamily = SplineSansMonoFamily,
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.86f),
+                            shadow = WmpAeroGlassTextShadow
+                        )
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 2.dp)
+                ) {
+                    IconButton(
+                        onClick = onToggleShuffle,
                         modifier = Modifier
-                            .size(52.dp)
-                            .shadow(4.dp, artShape)
-                            .clip(artShape)
-                            .border(1.dp, Color.White.copy(alpha = 0.78f), artShape)
-                            .testTag("wmp_dock_album_art")
+                            .align(Alignment.CenterStart)
+                            .testTag("wmp_dock_shuffle")
                     ) {
-                        CadenceArtwork(
-                            artworkUrl = track.artworkUrl,
-                            contentDescription = "${track.album} album art",
-                            imageLoader = imageLoader,
-                            modifier = Modifier.fillMaxSize(),
-                            shape = artShape,
-                            fallbackLabel = track.album
+                        Icon(
+                            imageVector = Icons.Outlined.Shuffle,
+                            contentDescription = stringResource(R.string.cd_shuffle),
+                            tint = if (playbackState.shuffleEnabled) Color(0xFF7BF5FF) else Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
-                    Column(modifier = Modifier.weight(1f)) {
+                    WmpJoinedTransportCluster(
+                        isPlaying = playbackState.isPlaying,
+                        palette = palette,
+                        largeMode = true,
+                        onSkipPrevious = onSkipPrevious,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipNext = onSkipNext,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+
+                    IconButton(
+                        onClick = onCycleRepeat,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .testTag("wmp_dock_repeat")
+                    ) {
+                        Icon(
+                            imageVector = if (playbackState.repeatMode == RepeatMode.ONE) {
+                                Icons.Outlined.RepeatOne
+                            } else {
+                                Icons.Outlined.Repeat
+                            },
+                            contentDescription = stringResource(R.string.cd_repeat),
+                            tint = if (playbackState.repeatMode != RepeatMode.OFF) Color(0xFF7BF5FF) else Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .hoverable(titleInteractionSource)
+                        .drawBehind {
+                            if (track != null && (isTitlePressed || isTitleHovered)) {
+                                drawRoundRect(
+                                    color = Color.White.copy(alpha = if (isTitlePressed) 0.22f else 0.12f),
+                                    cornerRadius = CornerRadius(4.dp.toPx())
+                                )
+                            }
+                        }
+                        .clickable(
+                            enabled = track != null,
+                            interactionSource = titleInteractionSource,
+                            indication = null,
+                            onClick = onOpenNowPlaying
+                        )
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("wmp_dock_track_title"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (track != null) {
+                        val artShape = RoundedCornerShape(4.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .shadow(4.dp, artShape)
+                                .clip(artShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.78f), artShape)
+                                .testTag("wmp_dock_album_art")
+                        ) {
+                            CadenceArtwork(
+                                artworkUrl = track.artworkUrl,
+                                contentDescription = "${track.album} album art",
+                                imageLoader = imageLoader,
+                                modifier = Modifier.fillMaxSize(),
+                                shape = artShape,
+                                fallbackLabel = track.album
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                style = TextStyle(
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    shadow = WmpAeroGlassTextShadow
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = track.artist,
+                                style = TextStyle(
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    shadow = WmpAeroGlassTextShadow
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
                         Text(
-                            text = track.title,
+                            text = "Ready",
                             style = TextStyle(
                                 fontFamily = OpenSansFamily,
                                 fontSize = 13.sp,
@@ -1192,170 +1330,115 @@ internal fun WmpTransportDock(
                                 shadow = WmpAeroGlassTextShadow
                             ),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = track.artist,
-                            style = TextStyle(
-                                fontFamily = OpenSansFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = Color.White.copy(alpha = 0.88f),
-                                shadow = WmpAeroGlassTextShadow
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                } else {
-                    Text(
-                        text = "Windows Media Player • Ready",
-                        style = TextStyle(
-                            fontFamily = OpenSansFamily,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            shadow = WmpAeroGlassTextShadow
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
                 }
 
-                Text(
-                    text = "${formatDuration(displayPosMs)} / ${formatDuration(playbackState.durationMs)}",
-                    style = TextStyle(
-                        fontFamily = SplineSansMonoFamily,
-                        fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.94f),
-                        shadow = WmpAeroGlassTextShadow
-                    )
+                WmpJoinedTransportCluster(
+                    isPlaying = playbackState.isPlaying,
+                    palette = palette,
+                    largeMode = false,
+                    onSkipPrevious = onSkipPrevious,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSkipNext = onSkipNext
                 )
             }
+        }
+    }
+}
 
-            // Authentic Windows Media Player 12 Recessed Glass Track Progress Bar
-            WmpAeroProgressBar(
-                progress = displayFraction.coerceIn(0f, 1f),
-                enabled = track != null && playbackState.durationMs > 0L,
-                isScrubbing = isScrubbing,
+/**
+ * Enlarged iconic WMP 12 Joined Winged Play Cluster: unified glass capsule cradle + center protruding 3D Play Orb.
+ */
+@Composable
+private fun WmpJoinedTransportCluster(
+    isPlaying: Boolean,
+    palette: WmpAeroPalette,
+    largeMode: Boolean,
+    onSkipPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val capsuleWidth = if (largeMode) 178.dp else 156.dp
+    val capsuleHeight = if (largeMode) 44.dp else 40.dp
+    val playOrbSize = if (largeMode) 64.dp else 56.dp
+    val playIconSize = if (largeMode) 34.dp else 30.dp
+    val wingTouchWidth = if (largeMode) 56.dp else 50.dp
+    val wingVisualWidth = if (largeMode) 54.dp else 48.dp
+    val wingVisualHeight = if (largeMode) 42.dp else 38.dp
+    val wingIconSize = if (largeMode) 26.dp else 23.dp
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = capsuleWidth, height = capsuleHeight)
+                .clip(RoundedCornerShape(capsuleHeight / 2))
+                .drawBehind {
+                    val cornerPx = (capsuleHeight / 2).toPx()
+                    val strokePx = 1.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = 0.44f),
+                            0.42f to palette.glow.copy(alpha = 0.28f),
+                            0.52f to palette.deep.copy(alpha = 0.72f),
+                            0.88f to palette.glass.copy(alpha = 0.56f),
+                            1f to palette.glow.copy(alpha = 0.46f)
+                        ),
+                        cornerRadius = CornerRadius(cornerPx)
+                    )
+                    drawWin7BevelBorder(
+                        outerColor = Color.Black.copy(alpha = 0.52f),
+                        innerHighlightColor = Color.White.copy(alpha = 0.72f),
+                        cornerRadiusPx = cornerPx,
+                        strokePx = strokePx
+                    )
+                }
+        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            WmpJoinedWingButton(
+                icon = Icons.Filled.SkipPrevious,
+                contentDescription = stringResource(R.string.cd_skip_previous),
+                isLeft = true,
                 palette = palette,
-                onScrubStartOrMove = { fraction ->
-                    isScrubbing = true
-                    scrubFraction = fraction
-                },
-                onScrubCommit = { fraction ->
-                    if (playbackState.durationMs > 0L) {
-                        onSeekTo((fraction * playbackState.durationMs).toLong())
-                    }
-                    isScrubbing = false
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("wmp_dock_scrubber")
+                touchWidth = wingTouchWidth,
+                visualWidth = wingVisualWidth,
+                visualHeight = wingVisualHeight,
+                iconSize = wingIconSize,
+                onClick = onSkipPrevious,
+                modifier = Modifier.testTag("wmp_dock_prev")
             )
 
-            // Symmetric WMP 12 Transport Row: Shuffle | Dead-Center Joined Winged Play Cluster | Repeat
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 2.dp)
-            ) {
-                IconButton(
-                    onClick = onToggleShuffle,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .testTag("wmp_dock_shuffle")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Shuffle,
-                        contentDescription = stringResource(R.string.cd_shuffle),
-                        tint = if (playbackState.shuffleEnabled) Color(0xFF7BF5FF) else Color.White.copy(alpha = 0.88f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+            WmpPlayPauseOrb(
+                isPlaying = isPlaying,
+                palette = palette,
+                orbSize = playOrbSize,
+                iconSize = playIconSize,
+                onClick = onTogglePlayPause,
+                modifier = Modifier.testTag("wmp_dock_play_pause")
+            )
 
-                // Iconic WMP 12 Joined Winged Play Cluster: unified glass capsule cradle + center protruding 3D Play Orb!
-                Box(
-                    modifier = Modifier.align(Alignment.Center),
-                    contentAlignment = Alignment.Center
-                ) {
-                    // Seamless horizontal glass capsule cradle behind Prev & Next
-                    Box(
-                        modifier = Modifier
-                            .size(width = 148.dp, height = 34.dp)
-                            .clip(RoundedCornerShape(17.dp))
-                            .drawBehind {
-                                val cornerPx = 17.dp.toPx()
-                                val strokePx = 1.dp.toPx()
-                                drawRoundRect(
-                                    brush = Brush.verticalGradient(
-                                        0f to Color.White.copy(alpha = 0.44f),
-                                        0.42f to palette.glow.copy(alpha = 0.28f),
-                                        0.52f to palette.deep.copy(alpha = 0.72f),
-                                        0.88f to palette.glass.copy(alpha = 0.56f),
-                                        1f to palette.glow.copy(alpha = 0.46f)
-                                    ),
-                                    cornerRadius = CornerRadius(cornerPx)
-                                )
-                                drawWin7BevelBorder(
-                                    outerColor = Color.Black.copy(alpha = 0.52f),
-                                    innerHighlightColor = Color.White.copy(alpha = 0.72f),
-                                    cornerRadiusPx = cornerPx,
-                                    strokePx = strokePx
-                                )
-                            }
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(0.dp)
-                    ) {
-                        WmpJoinedWingButton(
-                            icon = Icons.Filled.SkipPrevious,
-                            contentDescription = stringResource(R.string.cd_skip_previous),
-                            isLeft = true,
-                            palette = palette,
-                            onClick = onSkipPrevious,
-                            modifier = Modifier.testTag("wmp_dock_prev")
-                        )
-
-                        WmpPlayPauseOrb(
-                            isPlaying = playbackState.isPlaying,
-                            palette = palette,
-                            onClick = onTogglePlayPause,
-                            modifier = Modifier.testTag("wmp_dock_play_pause")
-                        )
-
-                        WmpJoinedWingButton(
-                            icon = Icons.Filled.SkipNext,
-                            contentDescription = stringResource(R.string.cd_skip_next),
-                            isLeft = false,
-                            palette = palette,
-                            onClick = onSkipNext,
-                            modifier = Modifier.testTag("wmp_dock_next")
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onCycleRepeat,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .testTag("wmp_dock_repeat")
-                ) {
-                    Icon(
-                        imageVector = if (playbackState.repeatMode == RepeatMode.ONE) {
-                            Icons.Outlined.RepeatOne
-                        } else {
-                            Icons.Outlined.Repeat
-                        },
-                        contentDescription = stringResource(R.string.cd_repeat),
-                        tint = if (playbackState.repeatMode != RepeatMode.OFF) Color(0xFF7BF5FF) else Color.White.copy(alpha = 0.88f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+            WmpJoinedWingButton(
+                icon = Icons.Filled.SkipNext,
+                contentDescription = stringResource(R.string.cd_skip_next),
+                isLeft = false,
+                palette = palette,
+                touchWidth = wingTouchWidth,
+                visualWidth = wingVisualWidth,
+                visualHeight = wingVisualHeight,
+                iconSize = wingIconSize,
+                onClick = onSkipNext,
+                modifier = Modifier.testTag("wmp_dock_next")
+            )
         }
     }
 }
@@ -1366,7 +1449,7 @@ internal fun WmpTransportDock(
  * and glossy metallic pill-gem thumb with 48.dp touch target for tap & drag scrubbing.
  */
 @Composable
-private fun WmpAeroProgressBar(
+internal fun WmpAeroProgressBar(
     progress: Float,
     enabled: Boolean,
     isScrubbing: Boolean,
@@ -1517,15 +1600,14 @@ private fun WmpAeroProgressBar(
 }
 
 /**
- * Iconic WMP 12 Protruding 3D Sapphire Crystal Play/Pause Orb:
- * Multi-layered glass sphere with crisp dark-navy outer steel rim, bright silver-white inner ring,
- * glossy sapphire body, soft curved upper glass dome specular reflection, luminous cyan lower caustic,
- * white Play/Pause icon with 1px dark drop shadow, and tactile Win7 press depression physics.
+ * Iconic WMP 12 Protruding 3D Sapphire Crystal Play/Pause Orb.
  */
 @Composable
 private fun WmpPlayPauseOrb(
     isPlaying: Boolean,
     palette: WmpAeroPalette,
+    orbSize: Dp = 56.dp,
+    iconSize: Dp = 30.dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1545,7 +1627,7 @@ private fun WmpPlayPauseOrb(
 
     Box(
         modifier = modifier
-            .size(54.dp)
+            .size(orbSize)
             .shadow(elevation = if (isPressed) 2.dp else 6.dp, shape = CircleShape, clip = false)
             .clip(CircleShape)
             .hoverable(interactionSource)
@@ -1553,7 +1635,6 @@ private fun WmpPlayPauseOrb(
                 val radius = size.minDimension / 2f
                 val strokePx = 1.1.dp.toPx()
 
-                // 1. Rich jewel sapphire-cobalt spherical glass body
                 drawCircle(
                     brush = if (isPressed) {
                         Brush.verticalGradient(
@@ -1572,7 +1653,6 @@ private fun WmpPlayPauseOrb(
                     }
                 )
 
-                // 2. Smooth curved glass dome specular sheen near top
                 if (!isPressed) {
                     drawCircle(
                         brush = Brush.radialGradient(
@@ -1587,7 +1667,6 @@ private fun WmpPlayPauseOrb(
                     )
                 }
 
-                // 3. Vibrant cyan Frutiger Aero lower caustic refraction bounce
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -1599,7 +1678,6 @@ private fun WmpPlayPauseOrb(
                     )
                 )
 
-                // 4. Inner luminous silver-white glass ring
                 drawCircle(
                     brush = Brush.verticalGradient(
                         0f to Color.White.copy(alpha = 0.95f),
@@ -1610,7 +1688,6 @@ private fun WmpPlayPauseOrb(
                     style = Stroke(width = strokePx)
                 )
 
-                // 5. Crisp dark steel-navy outer bezel ring (authentic WMP 12 silhouette)
                 drawCircle(
                     color = Color(0xFF0A2752).copy(alpha = 0.85f),
                     radius = radius - strokePx * 0.5f,
@@ -1625,14 +1702,13 @@ private fun WmpPlayPauseOrb(
         contentAlignment = Alignment.Center
     ) {
         val glyph = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow
-        // 1px dark drop shadow behind white glyph
         Icon(
             imageVector = glyph,
             contentDescription = null,
             tint = Color(0xBB041D44),
             modifier = Modifier
                 .offset(y = if (isPressed) 1.75.dp else 1.25.dp)
-                .size(28.dp)
+                .size(iconSize)
         )
         Icon(
             imageVector = glyph,
@@ -1640,14 +1716,13 @@ private fun WmpPlayPauseOrb(
             tint = Color.White,
             modifier = Modifier
                 .offset(y = if (isPressed) 0.75.dp else 0.dp)
-                .size(28.dp)
+                .size(iconSize)
         )
     }
 }
 
 /**
- * Left/Right interactive wing inside the unified WMP 12 glass transport capsule cradle (48.dp touch target).
- * Illuminates smoothly with Windows 7 Aero cyan glow on hover/press.
+ * Left/Right interactive wing inside the unified WMP 12 glass transport capsule cradle (>= 48.dp touch target).
  */
 @Composable
 private fun WmpJoinedWingButton(
@@ -1655,6 +1730,10 @@ private fun WmpJoinedWingButton(
     contentDescription: String,
     isLeft: Boolean,
     palette: WmpAeroPalette,
+    touchWidth: Dp = 50.dp,
+    visualWidth: Dp = 48.dp,
+    visualHeight: Dp = 38.dp,
+    iconSize: Dp = 23.dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1666,15 +1745,16 @@ private fun WmpJoinedWingButton(
         animationSpec = tween(durationMillis = if (isPressed) 70 else 220),
         label = "joined_wing_active"
     )
+    val wingRadius = visualHeight / 2
     val wingShape = if (isLeft) {
-        RoundedCornerShape(topStart = 17.dp, bottomStart = 17.dp)
+        RoundedCornerShape(topStart = wingRadius, bottomStart = wingRadius)
     } else {
-        RoundedCornerShape(topEnd = 17.dp, bottomEnd = 17.dp)
+        RoundedCornerShape(topEnd = wingRadius, bottomEnd = wingRadius)
     }
 
     Box(
         modifier = modifier
-            .size(48.dp)
+            .size(width = touchWidth, height = 48.dp)
             .hoverable(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -1685,7 +1765,7 @@ private fun WmpJoinedWingButton(
     ) {
         Box(
             modifier = Modifier
-                .size(width = 46.dp, height = 32.dp)
+                .size(width = visualWidth, height = visualHeight)
                 .clip(wingShape)
                 .drawBehind {
                     if (activeBoost > 0.01f) {
@@ -1711,7 +1791,7 @@ private fun WmpJoinedWingButton(
                 tint = Color(0xAA041B3E),
                 modifier = Modifier
                     .offset(x = hBias, y = if (isPressed) 1.5.dp else 1.dp)
-                    .size(20.dp)
+                    .size(iconSize)
             )
             Icon(
                 imageVector = icon,
@@ -1719,7 +1799,7 @@ private fun WmpJoinedWingButton(
                 tint = Color.White,
                 modifier = Modifier
                     .offset(x = hBias, y = if (isPressed) 0.5.dp else 0.dp)
-                    .size(20.dp)
+                    .size(iconSize)
             )
         }
     }

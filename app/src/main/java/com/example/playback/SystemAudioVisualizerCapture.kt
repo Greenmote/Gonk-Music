@@ -49,7 +49,7 @@ class SystemAudioVisualizerCapture(private val context: Context) {
             v.captureSize = desiredSize
             runCatching { v.scalingMode = Visualizer.SCALING_MODE_NORMALIZED }
 
-            val captureRate = Visualizer.getMaxCaptureRate().coerceIn(8_000, 20_000)
+            val captureRate = Visualizer.getMaxCaptureRate().coerceIn(8_000, 15_000)
             v.setDataCaptureListener(
                 object : Visualizer.OnDataCaptureListener {
                     override fun onWaveFormDataCapture(

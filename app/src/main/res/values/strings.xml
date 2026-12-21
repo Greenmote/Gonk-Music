@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Kern Music</string>
+    <string name="app_name">Gonk Music</string>
 
     <!-- Navigation & Common -->
     <string name="nav_library">Library</string>
@@ -9,7 +9,7 @@
     <string name="cd_back">Navigate back</string>
     <string name="cd_search_library">Search library</string>
     <string name="cd_clear_search">Clear search</string>
-    <string name="cd_cadence_logo">Kern Music audio equalizer logo</string>
+    <string name="cd_cadence_logo">Gonk Music logo</string>
 
     <!-- Settings & Local Setup Screen -->
     <string name="settings_title">Settings</string>
@@ -19,13 +19,13 @@
     <string name="ipod_mode_toggle_title">Classic iPod UI</string>
     <string name="ipod_mode_toggle_subtitle">Switch to a tactile Click Wheel player with classic split-screen LCD</string>
     <string name="settings_interface_title">Interface</string>
-    <string name="settings_interface_subtitle">Choose how Kern Music looks and navigates</string>
+    <string name="settings_interface_subtitle">Choose how Gonk Music looks and navigates</string>
     <string name="local_storage_card_title">Device audio access</string>
     <string name="local_storage_granted">Audio library permission granted</string>
     <string name="local_storage_prompt">Grant audio access or pick local music folders to index</string>
     <string name="local_action_allow_audio">Allow audio</string>
     <string name="local_action_add_folder">Add folder</string>
-    <string name="local_scan_mode_heading">How should Kern Music scan local files?</string>
+    <string name="local_scan_mode_heading">How should Gonk Music scan local files?</string>
     <string name="local_mode_full_title">Scan all local audio</string>
     <string name="local_mode_full_subtitle">Index every MP3, FLAC, M4A, WAV, OGG, and OPUS file on this device</string>
     <string name="local_mode_folder_title">Pick specific local folders</string>
@@ -132,4 +132,35 @@
     <string name="settings_gapless_subtitle">Play consecutive tracks without silence between songs</string>
     <string name="settings_spotify_quality_title">Spotify audio quality</string>
     <string name="settings_spotify_quality_note">In-app playback uses Spotify\u2019s Web Playback SDK (up to 256 kbps AAC on Premium).</string>
+
+    <!-- Plex Media Server Integration -->
+    <string name="plex_title">Plex Media Server</string>
+    <string name="plex_login_title">Plex Server Login</string>
+    <string name="plex_login_subtitle">Stream your entire Plex music library and save songs or albums for offline playback.</string>
+    <string name="plex_tab_account">Sign in with Plex.tv</string>
+    <string name="plex_tab_direct">Direct Server URL</string>
+    <string name="plex_sign_in_button">Sign in with Plex.tv</string>
+    <string name="plex_connect_direct_button">Connect to Server</string>
+    <string name="plex_server_url_label">Server URL</string>
+    <string name="plex_server_url_placeholder">https://your-server:32400 or http://192.168.1.10:32400</string>
+    <string name="plex_token_label">X-Plex-Token</string>
+    <string name="plex_token_placeholder">Paste your Plex server token</string>
+    <string name="plex_select_server_heading">Choose your Plex server</string>
+    <string name="plex_refresh_library">Sync Plex Library</string>
+    <string name="plex_rescan_library">Rescan Plex Library</string>
+    <string name="plex_rescanning_library">Rescanning Plex…</string>
+    <string name="plex_disconnect">Disconnect Plex</string>
+    <string name="plex_quality_title">Plex stream quality</string>
+    <string name="plex_quality_note">Downloaded songs play offline in the quality you choose when downloading.</string>
+    <string name="plex_download_song">Download song from Plex</string>
+    <string name="plex_download_album">Download album from Plex</string>
+    <string name="plex_batch_download_title">Batch Download Albums</string>
+    <string name="plex_remove_download">Remove offline download</string>
+    <string name="plex_remove_album_downloads">Remove downloaded album</string>
+    <string name="plex_offline_badge">Offline</string>
+    <string name="cd_plex_downloaded">Downloaded for offline playback</string>
+    <string name="cd_plex_downloading">Downloading from Plex server</string>
+    <string name="cd_close">Close</string>
+    <string name="action_play_next">Play next</string>
+    <string name="action_add_to_queue">Add to queue</string>
 </resources>

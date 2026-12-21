@@ -74,6 +74,7 @@ class LocalMusicScanner(
         val initialGenre: String?,
         val initialYear: Int?,
         val initialTrackNumber: Int?,
+        val initialDiscNumber: Int? = null,
         val initialDurationMs: Long,
         val initialArtworkUrl: String?
     )
@@ -166,6 +167,7 @@ class LocalMusicScanner(
                     genre = file.initialGenre?.takeIf { it.isNotBlank() } ?: "Local Audio",
                     year = file.initialYear ?: heuristic.year,
                     trackNumber = file.initialTrackNumber ?: heuristic.trackNumber,
+                    discNumber = file.initialDiscNumber ?: heuristic.discNumber,
                     durationMs = file.initialDurationMs.takeIf { it > 0L } ?: (prev?.durationMs ?: 0L),
                     sizeBytes = file.sizeBytes,
                     mimeType = file.mimeType.ifBlank { "audio/*" },
@@ -391,6 +393,7 @@ class LocalMusicScanner(
                                     initialGenre = null,
                                     initialYear = null,
                                     initialTrackNumber = null,
+                                    initialDiscNumber = null,
                                     initialDurationMs = 0L,
                                     initialArtworkUrl = null
                                 )
@@ -452,6 +455,7 @@ class LocalMusicScanner(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             projectionList.add(MediaStore.Audio.Media.ALBUM_ARTIST)
             projectionList.add(MediaStore.Audio.Media.GENRE)
+            projectionList.add(MediaStore.Audio.Media.DISC_NUMBER)
         }
 
         val selection = "${MediaStore.Audio.Media.SIZE} > 0"
@@ -486,6 +490,9 @@ class LocalMusicScanner(
             } else -1
             val genreIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 cursor.getColumnIndex(MediaStore.Audio.Media.GENRE)
+            } else -1
+            val discIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                cursor.getColumnIndex(MediaStore.Audio.Media.DISC_NUMBER)
             } else -1
 
             while (cursor.moveToNext()) {
@@ -534,6 +541,10 @@ class LocalMusicScanner(
 
                 val rawTrackNum = if (trackIdx >= 0 && !cursor.isNull(trackIdx)) cursor.getInt(trackIdx) else 0
                 val trackNum = (rawTrackNum % 1000).takeIf { it > 0 }
+                val mediaStoreDisc = if (discIdx >= 0 && !cursor.isNull(discIdx)) {
+                    AudioHeaderTagParser.parseDiscNumber(cursor.getString(discIdx))
+                } else null
+                val discNum = mediaStoreDisc ?: (rawTrackNum / 1000).takeIf { it > 0 }
                 val year = if (yearIdx >= 0 && !cursor.isNull(yearIdx)) cursor.getInt(yearIdx).takeIf { it in 1900..2100 } else null
                 val durationMs = if (durIdx >= 0 && !cursor.isNull(durIdx)) cursor.getLong(durIdx) else 0L
                 val modified = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx).toString() else ""
@@ -559,6 +570,7 @@ class LocalMusicScanner(
                     initialGenre = if (genreIdx >= 0) AudioHeaderTagParser.cleanId3Genre(cursor.getString(genreIdx)) else null,
                     initialYear = year,
                     initialTrackNumber = trackNum,
+                    initialDiscNumber = discNum,
                     initialDurationMs = durationMs,
                     initialArtworkUrl = albumArtUri
                 )
@@ -627,6 +639,7 @@ class LocalMusicScanner(
         var genre: String? = null
         var year: Int? = null
         var trackNumber: Int? = null
+        var discNumber: Int? = null
         var durationMs: Long? = null
         var audioSpecLabel: String? = null
         var embeddedArtBytes: ByteArray? = null
@@ -642,14 +655,16 @@ class LocalMusicScanner(
                 genre = retrieverParsed.genre
                 year = retrieverParsed.year
                 trackNumber = retrieverParsed.trackNumber
+                discNumber = retrieverParsed.discNumber
                 durationMs = retrieverParsed.durationMs
                 audioSpecLabel = retrieverParsed.audioSpecLabel
                 embeddedArtBytes = retrieverParsed.embeddedArtworkBytes
             }
 
-            // Binary header supplement (catches FLAC bit depth, ID3/Vorbis/MP4 tags & art)
+            // Binary header supplement (catches FLAC bit depth, ID3/Vorbis/MP4 disc & track tags & art)
             val needsHeaderFallback = title.isNullOrBlank() ||
                 artist.isNullOrBlank() ||
+                discNumber == null ||
                 (durationMs == null || durationMs <= 0L) ||
                 embeddedArtBytes == null ||
                 track.formatLabel == "FLAC"
@@ -669,6 +684,7 @@ class LocalMusicScanner(
                     if (genre.isNullOrBlank()) genre = parsed.genre
                     if (year == null) year = parsed.year
                     if (trackNumber == null) trackNumber = parsed.trackNumber
+                    if (discNumber == null) discNumber = parsed.discNumber
                     if (durationMs == null || durationMs <= 0L) durationMs = parsed.durationMs
                     if (audioSpecLabel.isNullOrBlank() || (track.formatLabel == "FLAC" && parsed.audioSpecLabel?.contains("bit") == true)) {
                         audioSpecLabel = parsed.audioSpecLabel ?: audioSpecLabel
@@ -694,6 +710,7 @@ class LocalMusicScanner(
             ?: "Local Audio"
         val resolvedYear = year ?: track.year ?: heuristic.year
         val resolvedTrackNumber = trackNumber ?: track.trackNumber ?: heuristic.trackNumber
+        val resolvedDiscNumber = discNumber ?: track.discNumber ?: heuristic.discNumber
         val resolvedDurationMs = durationMs?.takeIf { it > 0L } ?: track.durationMs
         val resolvedSpec = audioSpecLabel?.takeIf { it.isNotBlank() } ?: heuristic.audioSpecLabel
 
@@ -716,6 +733,7 @@ class LocalMusicScanner(
             genre = resolvedGenre,
             year = resolvedYear,
             trackNumber = resolvedTrackNumber,
+            discNumber = resolvedDiscNumber,
             durationMs = resolvedDurationMs,
             audioSpecLabel = resolvedSpec,
             artworkUrl = resolvedArtworkUrl,
@@ -744,6 +762,9 @@ class LocalMusicScanner(
             )
             val trackNumber = AudioHeaderTagParser.parseTrackNumber(
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
+            )
+            val discNumber = AudioHeaderTagParser.parseDiscNumber(
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)
             )
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
@@ -778,6 +799,7 @@ class LocalMusicScanner(
                 genre = genre,
                 year = year,
                 trackNumber = trackNumber,
+                discNumber = discNumber,
                 durationMs = durationMs,
                 audioSpecLabel = spec,
                 embeddedArtworkBytes = embeddedArt

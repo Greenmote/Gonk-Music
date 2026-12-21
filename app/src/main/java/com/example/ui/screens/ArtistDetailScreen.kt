@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,10 +42,12 @@ import androidx.compose.ui.unit.dp
 import coil.ImageLoader
 import com.example.R
 import com.example.data.local.TrackEntity
+import com.example.data.repository.AlbumSummary
 import com.example.data.repository.ArtistSummary
 import com.example.ui.components.CadenceArtwork
 import com.example.ui.theme.CadenceMonoStyle
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ArtistDetailScreen(
     artist: ArtistSummary?,
@@ -51,6 +55,7 @@ fun ArtistDetailScreen(
     onBack: () -> Unit,
     onOpenAlbum: (String) -> Unit,
     onShuffleArtist: (List<TrackEntity>) -> Unit,
+    onLongPressAlbum: (AlbumSummary) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -196,7 +201,14 @@ fun ArtistDetailScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(16.dp))
-                                        .clickable { onOpenAlbum(album.key) }
+                                        .combinedClickable(
+                                            onClick = { onOpenAlbum(album.key) },
+                                            onLongClick = {
+                                                if (album.tracks.any { it.isPlexTrack }) {
+                                                    onLongPressAlbum(album)
+                                                }
+                                            }
+                                        )
                                         .testTag("artist_album_card_${album.key}")
                                 ) {
                                     Column(

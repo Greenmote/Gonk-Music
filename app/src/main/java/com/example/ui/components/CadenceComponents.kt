@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -46,6 +48,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,8 +60,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.ImageLoader
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.data.local.TrackEntity
 import com.example.data.repository.SyncStatus
@@ -99,27 +103,40 @@ fun CadenceArtwork(
     imageLoader: ImageLoader,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(8.dp),
-    fallbackLabel: String? = null
+    fallbackLabel: String? = null,
+    decodeSizePx: Int = 320
 ) {
     val context = LocalContext.current
+    val imageRequest = remember(artworkUrl, decodeSizePx, context) {
+        if (artworkUrl.isNullOrBlank()) {
+            null
+        } else {
+            ImageRequest.Builder(context)
+                .data(artworkUrl)
+                .apply {
+                    if (decodeSizePx > 0) {
+                        size(decodeSizePx, decodeSizePx)
+                    }
+                }
+                .allowRgb565(true)
+                .precision(Precision.INEXACT)
+                .crossfade(false)
+                .build()
+        }
+    }
     Box(
         modifier = modifier
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center
     ) {
-        if (!artworkUrl.isNullOrBlank()) {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(artworkUrl)
-                    .crossfade(true)
-                    .build(),
+        if (imageRequest != null) {
+            AsyncImage(
+                model = imageRequest,
                 imageLoader = imageLoader,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
-                error = { ArtworkPlaceholder(fallbackLabel) },
-                loading = { ArtworkPlaceholder(fallbackLabel) }
+                modifier = Modifier.matchParentSize()
             )
         } else {
             ArtworkPlaceholder(fallbackLabel)
@@ -129,33 +146,26 @@ fun CadenceArtwork(
 
 @Composable
 private fun ArtworkPlaceholder(fallbackLabel: String?) {
-    androidx.compose.foundation.layout.BoxWithConstraints(
+    val initial = fallbackLabel?.trim()?.firstOrNull()?.uppercaseChar()
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
         contentAlignment = Alignment.Center
     ) {
-        val minDim = minOf(maxWidth, maxHeight)
-        val initial = fallbackLabel?.trim()?.firstOrNull()?.uppercaseChar()
         if (initial != null && initial.isLetterOrDigit()) {
-            val textStyle = when {
-                minDim < 56.dp -> MaterialTheme.typography.titleMedium
-                minDim < 140.dp -> MaterialTheme.typography.headlineMedium
-                else -> MaterialTheme.typography.displayMedium
-            }
             Text(
                 text = initial.toString(),
-                style = textStyle,
+                style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 maxLines = 1
             )
         } else {
-            val iconSize = (minDim * 0.42f).coerceIn(18.dp, 56.dp)
             Icon(
                 imageVector = Icons.Outlined.MusicNote,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(iconSize)
+                modifier = Modifier.size(24.dp)
             )
         }
     }
@@ -279,7 +289,7 @@ fun MiniPlayerBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onExpand)
-                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -338,18 +348,6 @@ fun MiniPlayerBar(
                             imageVector = Icons.Outlined.SkipNext,
                             contentDescription = stringResource(R.string.cd_skip_next),
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onExpand,
-                        modifier = Modifier.testTag("mini_expand_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.KeyboardArrowUp,
-                            contentDescription = stringResource(R.string.cd_expand_now_playing),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -513,7 +511,9 @@ fun TrackOptionsSheet(
     onAddToQueue: () -> Unit,
     onToggleFavorite: () -> Unit,
     onGoToAlbum: (() -> Unit)? = null,
-    onGoToArtist: (() -> Unit)? = null
+    onGoToArtist: (() -> Unit)? = null,
+    onDownloadPlexTrack: (() -> Unit)? = null,
+    onRemovePlexDownload: (() -> Unit)? = null
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -590,6 +590,27 @@ fun TrackOptionsSheet(
                     onDismiss()
                 }
             )
+            if (track.isPlexTrack) {
+                if (track.isDownloadedPlexTrack && onRemovePlexDownload != null) {
+                    SheetActionRow(
+                        icon = Icons.Outlined.DeleteOutline,
+                        label = stringResource(R.string.plex_remove_download),
+                        onClick = {
+                            onRemovePlexDownload()
+                            onDismiss()
+                        }
+                    )
+                } else if (!track.isDownloadedPlexTrack && onDownloadPlexTrack != null) {
+                    SheetActionRow(
+                        icon = Icons.Outlined.Download,
+                        label = stringResource(R.string.plex_download_song),
+                        onClick = {
+                            onDownloadPlexTrack()
+                            onDismiss()
+                        }
+                    )
+                }
+            }
             if (onGoToAlbum != null) {
                 SheetActionRow(
                     icon = Icons.Outlined.Album,

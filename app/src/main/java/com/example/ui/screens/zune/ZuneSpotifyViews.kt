@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -70,77 +72,63 @@ import java.text.NumberFormat
 import java.util.Locale
 
 @Composable
-internal fun ZuneSpotifyHomeView(
+internal fun ZuneSpotifyHomePane(
     spotifyState: SpotifyUiState,
+    listState: LazyListState = rememberLazyListState(),
     currentPlayingTrackId: String?,
     accentColor: Color,
     imageLoader: ImageLoader,
-    actions: SpotifyDiscoveryActions,
-    onBack: () -> Unit
+    actions: SpotifyDiscoveryActions
 ) {
     val home = spotifyState.homeFeed
-    Column(
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(top = 2.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier
             .fillMaxSize()
-            .background(ZuneColors.Background)
-            .statusBarsPadding()
             .testTag("zune_spotify_home")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 6.dp, end = 6.dp, top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("zune_spotify_home_back")) {
+        item(key = "zune_sp_home_title") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 22.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "spotify",
+                    fontFamily = OpenSansFamily,
+                    fontSize = 44.sp,
+                    fontWeight = FontWeight.Light,
+                    letterSpacing = (-1.3).sp,
+                    color = ZuneColors.TextPrimary
+                )
+                IconButton(
+                    onClick = actions.onRefreshHome,
+                    modifier = Modifier.testTag("zune_spotify_home_refresh")
+                ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.cd_back),
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = stringResource(R.string.cd_spotify_refresh),
                         tint = Color.White,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-                ZuneSectionEyebrow(text = "SPOTIFY", color = accentColor)
-            }
-            IconButton(onClick = actions.onRefreshHome, modifier = Modifier.testTag("zune_spotify_home_refresh")) {
-                Icon(
-                    imageVector = Icons.Outlined.Refresh,
-                    contentDescription = stringResource(R.string.cd_spotify_refresh),
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
             }
         }
 
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            item(key = "zune_sp_home_title") {
-                Text(
-                    text = "spotify home",
-                    fontFamily = OpenSansFamily,
-                    fontSize = 42.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = (-1.3).sp,
-                    color = ZuneColors.TextPrimary,
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                )
-            }
-
-            if (home.needsScopeReconnect) {
-                item(key = "zune_sp_reconnect") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .border(1.dp, accentColor, RectangleShape)
-                            .clickable(onClick = actions.onReconnectSpotify)
-                            .padding(14.dp)
-                    ) {
+        if (home.needsScopeReconnect) {
+            item(key = "zune_sp_reconnect") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 22.dp, end = 8.dp)
+                        .border(1.dp, accentColor, RectangleShape)
+                        .clickable(onClick = actions.onReconnectSpotify)
+                        .padding(14.dp)
+                ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             ZuneSectionEyebrow(text = "RECONNECT SPOTIFY", color = accentColor)
                             Text(
@@ -271,9 +259,8 @@ internal fun ZuneSpotifyHomeView(
 
             if (home.madeForYouPlaylists.isNotEmpty()) {
                 item(key = "zune_sp_mfy") {
-                    val userName = spotifyState.session.userDisplayName.takeIf { it.isNotBlank() }
                     ZuneSectionEyebrow(
-                        text = if (userName != null) "MADE FOR ${userName.uppercase()}" else "MADE FOR YOU",
+                        text = "MADE FOR YOU",
                         color = accentColor,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                     )
@@ -398,50 +385,56 @@ internal fun ZuneSpotifyHomeView(
             }
 
             if (home.topTracks.isNotEmpty()) {
-                item(key = "zune_sp_top_h") {
+                item(key = "zune_sp_top_carousel") {
                     ZuneSectionEyebrow(
                         text = "ON REPEAT",
                         color = accentColor,
-                        modifier = Modifier.padding(horizontal = 20.dp)
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                     )
-                }
-                itemsIndexed(
-                    home.topTracks.take(8),
-                    key = { idx, t -> "zm_top_${idx}_${t.uri}" }
-                ) { idx, track ->
-                    ZuneSpotifyTrackRow(
-                        track = track,
-                        isPlaying = track.uri == currentPlayingTrackId,
-                        isLiked = spotifyState.isUriSaved(track.uri),
-                        accentColor = accentColor,
-                        onClick = { actions.onPlayCatalogTracks(home.topTracks, idx, false) },
-                        onToggleLike = { actions.onToggleLikeTrack(track) },
-                        modifier = Modifier.padding(horizontal = 20.dp)
-                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(
+                            home.topTracks.take(12),
+                            key = { idx, t -> "zm_top_${idx}_${t.uri}" }
+                        ) { idx, track ->
+                            ZuneSpotifySquareTile(
+                                title = track.name,
+                                subtitle = track.artists,
+                                imageUrl = track.albumArtUrl,
+                                imageLoader = imageLoader,
+                                onClick = { actions.onPlayCatalogTracks(home.topTracks, idx, false) }
+                            )
+                        }
+                    }
                 }
             }
 
             if (home.recentlyPlayedTracks.isNotEmpty()) {
-                item(key = "zune_sp_rec_h") {
+                item(key = "zune_sp_rec_carousel") {
                     ZuneSectionEyebrow(
                         text = "RECENTLY PLAYED",
                         color = accentColor,
-                        modifier = Modifier.padding(horizontal = 20.dp)
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                     )
-                }
-                itemsIndexed(
-                    home.recentlyPlayedTracks.take(8),
-                    key = { idx, t -> "zm_rec_${idx}_${t.uri}" }
-                ) { idx, track ->
-                    ZuneSpotifyTrackRow(
-                        track = track,
-                        isPlaying = track.uri == currentPlayingTrackId,
-                        isLiked = spotifyState.isUriSaved(track.uri),
-                        accentColor = accentColor,
-                        onClick = { actions.onPlayCatalogTracks(home.recentlyPlayedTracks, idx, false) },
-                        onToggleLike = { actions.onToggleLikeTrack(track) },
-                        modifier = Modifier.padding(horizontal = 20.dp)
-                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(
+                            home.recentlyPlayedTracks.take(12),
+                            key = { idx, t -> "zm_rec_${idx}_${t.uri}" }
+                        ) { idx, track ->
+                            ZuneSpotifySquareTile(
+                                title = track.name,
+                                subtitle = track.artists,
+                                imageUrl = track.albumArtUrl,
+                                imageLoader = imageLoader,
+                                onClick = { actions.onPlayCatalogTracks(home.recentlyPlayedTracks, idx, false) }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -468,8 +461,32 @@ internal fun ZuneSpotifyHomeView(
                     }
                 }
             }
+
+            if (!home.isLoading && home.isEmpty) {
+                item(key = "zune_sp_empty") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = (home.errorMessage ?: "your spotify recommendations will appear here once synced.").lowercase(),
+                            fontFamily = OpenSansFamily,
+                            fontSize = 14.sp,
+                            color = ZuneColors.TextSecondary
+                        )
+                        ZuneActionChip(
+                            label = "RETRY",
+                            highlighted = true,
+                            accentColor = accentColor,
+                            onClick = actions.onRefreshHome,
+                            testTag = "zune_sp_home_retry"
+                        )
+                    }
+                }
+            }
         }
-    }
 }
 
 @Composable
@@ -599,6 +616,8 @@ internal fun ZuneSpotifyArtistDetailView(
         spotifyState.isUriSaved(artist.uri) ||
             spotifyState.followedArtists.any { it.id == artist.id }
         )
+    var showAllPopular by remember(artist?.id) { mutableStateOf(false) }
+    var showFullDiscography by remember(artist?.id) { mutableStateOf(false) }
     var selectedTypeFilter by remember(artist?.id) { mutableStateOf("ALL") }
     val studioAlbums = remember(albums) { albums.filter { it.albumType.equals("album", ignoreCase = true) } }
     val singles = remember(albums) { albums.filter { it.albumType.equals("single", ignoreCase = true) } }
@@ -611,29 +630,20 @@ internal fun ZuneSpotifyArtistDetailView(
             else -> albums
         }
     }
-    var selectedTypeFilter by remember(artist?.id) { mutableStateOf("ALL") }
-    val studioAlbums = remember(albums) { albums.filter { it.albumType.equals("album", ignoreCase = true) } }
-    val singles = remember(albums) { albums.filter { it.albumType.equals("single", ignoreCase = true) } }
-    val compilations = remember(albums) { albums.filter { it.albumType.equals("compilation", ignoreCase = true) } }
-    val visibleReleases = remember(albums, studioAlbums, singles, compilations, selectedTypeFilter) {
-        when (selectedTypeFilter) {
-            "ALBUMS" -> studioAlbums
-            "SINGLES" -> singles
-            "COMPILATIONS" -> compilations
-            else -> albums
-        }
+    val displayedPopular = remember(topTracks, showAllPopular) {
+        if (showAllPopular) topTracks else topTracks.take(5)
+    }
+    val latestRelease = remember(albums) {
+        albums.maxByOrNull { it.releaseDate.orEmpty() }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ZuneColors.Background)
-            .statusBarsPadding()
-            .testTag("zune_spotify_artist_detail")
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp, top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+    if (artist == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ZuneColors.Background)
+                .statusBarsPadding()
+                .testTag("zune_spotify_artist_detail")
         ) {
             IconButton(onClick = onBack, modifier = Modifier.testTag("zune_sp_artist_back")) {
                 Icon(
@@ -643,48 +653,282 @@ internal fun ZuneSpotifyArtistDetailView(
                     modifier = Modifier.size(22.dp)
                 )
             }
-            ZuneSectionEyebrow(text = "SPOTIFY ARTIST", color = accentColor)
-        }
-
-        if (artist == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("no artist selected", color = ZuneColors.TextSecondary)
             }
-            return
+        }
+        return
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ZuneColors.Background)
+            .testTag("zune_spotify_artist_detail")
+    ) {
+        // Edge-to-edge Zune atmospheric artist hero banner
+        item(key = "zune_ar_hero") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(276.dp)
+            ) {
+                CadenceArtwork(
+                    artworkUrl = artist.imageUrl,
+                    contentDescription = artist.name,
+                    imageLoader = imageLoader,
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RectangleShape,
+                    fallbackLabel = artist.name
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.45f),
+                                0.45f to Color.Transparent,
+                                0.78f to Color.Black.copy(alpha = 0.78f),
+                                1.0f to ZuneColors.Background
+                            )
+                        )
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(start = 6.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("zune_sp_artist_back")) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    ZuneSectionEyebrow(text = "SPOTIFY ARTIST", color = accentColor)
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = artist.name.lowercase(),
+                        fontFamily = OpenSansFamily,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.Light,
+                        letterSpacing = (-1.0).sp,
+                        color = ZuneColors.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (artist.followers > 0) {
+                        Text(
+                            text = "${NumberFormat.getIntegerInstance(Locale.US).format(artist.followers)} followers",
+                            fontFamily = OpenSansFamily,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.78f)
+                        )
+                    }
+                }
+            }
         }
 
-        LazyColumn(
-            contentPadding = PaddingValues(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            item(key = "zune_ar_hero") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        CadenceArtwork(
-                            artworkUrl = artist.imageUrl,
-                            contentDescription = artist.name,
-                            imageLoader = imageLoader,
-                            modifier = Modifier.size(84.dp),
-                            shape = CircleShape,
-                            fallbackLabel = artist.name
+        item(key = "zune_ar_actions") {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 20.dp)
+            ) {
+                if (topTracks.isNotEmpty()) {
+                    ZuneActionChip(
+                        label = "PLAY",
+                        highlighted = true,
+                        accentColor = accentColor,
+                        onClick = { actions.onPlayCatalogTracks(topTracks, 0, false) },
+                        testTag = "zune_sp_play_artist"
+                    )
+                    ZuneActionChip(
+                        label = "SHUFFLE",
+                        highlighted = false,
+                        accentColor = accentColor,
+                        onClick = { actions.onPlayCatalogTracks(topTracks, 0, true) },
+                        testTag = "zune_sp_shuffle_artist"
+                    )
+                }
+                ZuneActionChip(
+                    label = if (isFollowing) "FOLLOWING" else "FOLLOW",
+                    highlighted = isFollowing,
+                    accentColor = accentColor,
+                    onClick = { actions.onToggleFollowArtist(artist) },
+                    testTag = "zune_sp_follow_artist"
+                )
+            }
+        }
+
+        if (spotifyState.isLoadingDetail && topTracks.isEmpty() && albums.isEmpty()) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = accentColor, modifier = Modifier.size(26.dp))
+                }
+            }
+        }
+
+        if (topTracks.isNotEmpty()) {
+            item {
+                ZuneSectionEyebrow(
+                    text = "POPULAR",
+                    color = accentColor,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp)
+                )
+            }
+            itemsIndexed(displayedPopular, key = { idx, t -> "z_att_${idx}_${t.uri}" }) { idx, track ->
+                ZuneSpotifyTrackRow(
+                    track = track,
+                    isPlaying = track.uri == currentPlayingTrackId,
+                    isLiked = spotifyState.isUriSaved(track.uri),
+                    accentColor = accentColor,
+                    onClick = { actions.onPlayCatalogTracks(topTracks, idx, false) },
+                    onToggleLike = { actions.onToggleLikeTrack(track) },
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+            }
+            if (topTracks.size > 5) {
+                item(key = "zune_ar_popular_toggle") {
+                    Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                        ZuneActionChip(
+                            label = if (showAllPopular) "SHOW LESS" else "SEE MORE (${topTracks.size})",
+                            highlighted = false,
+                            accentColor = accentColor,
+                            onClick = { showAllPopular = !showAllPopular },
+                            testTag = "zune_sp_popular_toggle"
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = artist.name.lowercase(),
-                                fontFamily = OpenSansFamily,
-                                fontSize = 30.sp,
-                                fontWeight = FontWeight.Light,
-                                color = ZuneColors.TextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (artist.followers > 0) {
+                    }
+                }
+            }
+        }
+
+        if (albums.isNotEmpty() || spotifyState.isLoadingMoreArtistAlbums) {
+            item {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        ZuneSectionEyebrow(
+                            text = if (showFullDiscography) "DISCOGRAPHY (${albums.size})" else "POPULAR RELEASES",
+                            color = accentColor
+                        )
+                        if (spotifyState.isLoadingMoreArtistAlbums) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CircularProgressIndicator(color = accentColor, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                                 Text(
-                                    text = "${NumberFormat.getIntegerInstance(Locale.US).format(artist.followers)} followers",
+                                    text = "syncing…",
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 12.sp,
+                                    color = ZuneColors.TextSecondary
+                                )
+                            }
+                        } else if (visibleReleases.size > 4) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clickable { showFullDiscography = !showFullDiscography }
+                                    .testTag("zune_sp_see_discography"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (showFullDiscography) "compact" else "see discography",
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 13.sp,
+                                    color = accentColor
+                                )
+                            }
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        val tabs = buildList {
+                            add("ALL" to "all (${albums.size})")
+                            if (studioAlbums.isNotEmpty()) add("ALBUMS" to "albums (${studioAlbums.size})")
+                            if (singles.isNotEmpty()) add("SINGLES" to "singles (${singles.size})")
+                            if (compilations.isNotEmpty()) add("COMPILATIONS" to "compilations (${compilations.size})")
+                        }
+                        items(tabs, key = { it.first }) { (key, label) ->
+                            val active = selectedTypeFilter == key
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clickable { selectedTypeFilter = key },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 16.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Light,
+                                    color = if (active) accentColor else ZuneColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!showFullDiscography) {
+                if (latestRelease != null && selectedTypeFilter == "ALL") {
+                    item(key = "zune_ar_latest") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .border(1.dp, Color(0xFF262626), RectangleShape)
+                                .clickable { actions.onOpenAlbum(latestRelease) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CadenceArtwork(
+                                artworkUrl = latestRelease.imageUrl,
+                                contentDescription = latestRelease.name,
+                                imageLoader = imageLoader,
+                                modifier = Modifier.size(56.dp),
+                                shape = RectangleShape,
+                                fallbackLabel = latestRelease.name
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "LATEST RELEASE",
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor
+                                )
+                                Text(
+                                    text = latestRelease.name,
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 16.sp,
+                                    color = ZuneColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = listOfNotNull(latestRelease.releaseYear, latestRelease.albumType).joinToString(" • ").lowercase(),
                                     fontFamily = OpenSansFamily,
                                     fontSize = 12.sp,
                                     color = ZuneColors.TextSecondary
@@ -692,105 +936,25 @@ internal fun ZuneSpotifyArtistDetailView(
                             }
                         }
                     }
+                }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ZuneActionChip(
-                            label = if (isFollowing) "FOLLOWING" else "FOLLOW",
-                            highlighted = isFollowing,
-                            accentColor = accentColor,
-                            onClick = { actions.onToggleFollowArtist(artist) },
-                            testTag = "zune_sp_follow_artist"
-                        )
-                        if (topTracks.isNotEmpty()) {
-                            ZuneActionChip(
-                                label = "SHUFFLE",
-                                highlighted = false,
-                                accentColor = accentColor,
-                                onClick = { actions.onPlayCatalogTracks(topTracks, 0, true) },
-                                testTag = "zune_sp_shuffle_artist"
+                item(key = "zune_ar_releases_row") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(visibleReleases.take(16), key = { "z_aac_${it.id}" }) { album ->
+                            ZuneSpotifySquareTile(
+                                title = album.name,
+                                subtitle = listOfNotNull(album.releaseYear, album.albumType).joinToString(" • ").lowercase(),
+                                imageUrl = album.imageUrl,
+                                imageLoader = imageLoader,
+                                onClick = { actions.onOpenAlbum(album) }
                             )
                         }
                     }
                 }
-            }
-
-            if (spotifyState.isLoadingDetail && topTracks.isEmpty() && albums.isEmpty()) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = accentColor, modifier = Modifier.size(26.dp))
-                    }
-                }
-            }
-
-            if (topTracks.isNotEmpty()) {
-                item {
-                    ZuneSectionEyebrow(text = "TOP SONGS", color = accentColor, modifier = Modifier.padding(top = 6.dp))
-                }
-                itemsIndexed(topTracks, key = { idx, t -> "z_att_${idx}_${t.uri}" }) { idx, track ->
-                    ZuneSpotifyTrackRow(
-                        track = track,
-                        isPlaying = track.uri == currentPlayingTrackId,
-                        isLiked = spotifyState.isUriSaved(track.uri),
-                        accentColor = accentColor,
-                        onClick = { actions.onPlayCatalogTracks(topTracks, idx, false) },
-                        onToggleLike = { actions.onToggleLikeTrack(track) }
-                    )
-                }
-            }
-
-            if (albums.isNotEmpty() || spotifyState.isLoadingMoreArtistAlbums) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            ZuneSectionEyebrow(text = "DISCOGRAPHY (${albums.size})", color = accentColor)
-                            if (spotifyState.isLoadingMoreArtistAlbums) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    CircularProgressIndicator(color = accentColor, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                    Text(
-                                        text = "loading all…",
-                                        fontFamily = OpenSansFamily,
-                                        fontSize = 12.sp,
-                                        color = ZuneColors.TextSecondary
-                                    )
-                                }
-                            }
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            val tabs = buildList {
-                                add("ALL" to "all (${albums.size})")
-                                if (studioAlbums.isNotEmpty()) add("ALBUMS" to "albums (${studioAlbums.size})")
-                                if (singles.isNotEmpty()) add("SINGLES" to "singles (${singles.size})")
-                                if (compilations.isNotEmpty()) add("COMPILATIONS" to "compilations (${compilations.size})")
-                            }
-                            items(tabs, key = { it.first }) { (key, label) ->
-                                val active = selectedTypeFilter == key
-                                Box(
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .clickable { selectedTypeFilter = key },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontFamily = OpenSansFamily,
-                                        fontSize = 16.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Light,
-                                        color = if (active) accentColor else ZuneColors.TextSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+            } else {
                 items(visibleReleases, key = { "z_aal_${it.id}" }) { album ->
                     val isSaved = spotifyState.isUriSaved(album.uri) ||
                         spotifyState.savedAlbums.any { it.id == album.id }
@@ -799,7 +963,7 @@ internal fun ZuneSpotifyArtistDetailView(
                             .fillMaxWidth()
                             .heightIn(min = 58.dp)
                             .clickable { actions.onOpenAlbum(album) }
-                            .padding(vertical = 4.dp),
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -954,15 +1118,58 @@ internal fun ZuneSpotifyAlbumDetailView(
                 }
             }
 
-            itemsIndexed(tracks, key = { idx, t -> "z_alt_${idx}_${t.uri}" }) { idx, track ->
-                ZuneSpotifyTrackRow(
-                    track = track,
-                    isPlaying = track.uri == currentPlayingTrackId,
-                    isLiked = spotifyState.isUriSaved(track.uri),
-                    accentColor = accentColor,
-                    onClick = { actions.onPlayCatalogTracks(tracks, idx, false) },
-                    onToggleLike = { actions.onToggleLikeTrack(track) }
-                )
+            val orderedTracks = tracks.sortedWith(
+                compareBy<SpotifyTrackItem> { it.discNumber.takeIf { d -> d > 0 } ?: 1 }
+                    .thenBy { it.trackNumber.takeIf { n -> n > 0 } ?: Int.MAX_VALUE }
+            )
+            val discGroups = orderedTracks
+                .withIndex()
+                .groupBy { it.value.discNumber.takeIf { d -> d > 0 } ?: 1 }
+            val showDiscHeaders = discGroups.size > 1 || discGroups.keys.any { it > 1 }
+
+            discGroups.entries.forEachIndexed { discIdx, (discNum, discTracks) ->
+                if (showDiscHeaders) {
+                    item(key = "zune_sp_disc_$discNum") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    top = if (discIdx == 0) 6.dp else 16.dp,
+                                    bottom = 2.dp
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "DISC $discNum",
+                                fontFamily = OpenSansFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.6.sp,
+                                color = accentColor
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(1.dp)
+                                    .background(Color.White.copy(alpha = 0.14f))
+                            )
+                        }
+                    }
+                }
+
+                items(discTracks, key = { "z_alt_${it.index}_${it.value.uri}" }) { indexed ->
+                    val idx = indexed.index
+                    val track = indexed.value
+                    ZuneSpotifyTrackRow(
+                        track = track,
+                        isPlaying = track.uri == currentPlayingTrackId,
+                        isLiked = spotifyState.isUriSaved(track.uri),
+                        accentColor = accentColor,
+                        onClick = { actions.onPlayCatalogTracks(orderedTracks, idx, false) },
+                        onToggleLike = { actions.onToggleLikeTrack(track) }
+                    )
+                }
             }
         }
     }

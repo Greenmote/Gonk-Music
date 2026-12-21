@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
@@ -99,6 +101,19 @@ class SpotifyWebSdkController {
         evalJs("window.__kernSpotify && window.__kernSpotify.disconnect();")
     }
 
+    fun setWebViewActive(active: Boolean) {
+        mainHandler.post {
+            val view = webView ?: return@post
+            runCatching {
+                if (active) {
+                    view.onResume()
+                } else {
+                    view.onPause()
+                }
+            }
+        }
+    }
+
     private fun evalJs(script: String) {
         mainHandler.post {
             webView?.evaluateJavascript(script, null)
@@ -109,7 +124,7 @@ class SpotifyWebSdkController {
         /**
          * Spotify's Web Playback SDK explicitly blocks mobile Android User-Agents.
          * Using a standard desktop Chrome UA enables the in-app Chromium/Widevine audio engine
-         * inside Android WebView so playback stays natively inside Kern Music instead of
+         * inside Android WebView so playback stays natively inside Gonk Music instead of
          * falling back to the external Spotify Android app.
          */
         const val DESKTOP_CHROME_USER_AGENT =
@@ -119,7 +134,7 @@ class SpotifyWebSdkController {
 
 /**
  * Headless Android WebView host loading `https://sdk.scdn.co/spotify-player.js`
- * and registering Kern Music as an in-app Spotify Connect Web Playback SDK device once authenticated.
+ * and registering Gonk Music as an in-app Spotify Connect Web Playback SDK device once authenticated.
  *
  * Security hardening:
  * - Only grants Widevine DRM (`RESOURCE_PROTECTED_MEDIA_ID`) to trusted Spotify origins.
@@ -146,67 +161,8 @@ fun SpotifyWebPlaybackHost(
 
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val json = remember { Json { ignoreUnknownKeys = true } }
-
-    val bridge = remember(onProvideToken, onSdkEvent) {
-        object {
-            @JavascriptInterface
-            fun requestToken() {
-                onProvideToken { token ->
-                    val quotedToken = org.json.JSONObject.quote(token)
-                    mainHandler.post {
-                        controller.webView?.evaluateJavascript(
-                            "window.__kernResolveToken && window.__kernResolveToken($quotedToken);",
-                            null
-                        )
-                    }
-                }
-            }
-
-            @JavascriptInterface
-            fun onReady(deviceId: String) {
-                val cleaned = deviceId.trim()
-                if (cleaned.isNotBlank()) {
-                    mainHandler.post { onSdkEvent(SpotifySdkEvent.Ready(cleaned)) }
-                }
-            }
-
-            @JavascriptInterface
-            fun onNotReady(deviceId: String) {
-                mainHandler.post { onSdkEvent(SpotifySdkEvent.NotReady(deviceId.trim())) }
-            }
-
-            @JavascriptInterface
-            fun onSdkError(category: String, message: String) {
-                val friendly = when (category) {
-                    "account_error" -> "Spotify Premium is required for in-app playback via the Web Playback SDK."
-                    "authentication_error" -> "Spotify authentication error. Try reconnecting your account in Settings."
-                    "initialization_error" -> "In-app Spotify player could not initialize DRM audio on this device: $message"
-                    "autoplay_failed" -> "Tap Play again to activate in-app Spotify audio."
-                    else -> message.ifBlank { "In-app Spotify playback error." }
-                }
-                mainHandler.post { onSdkEvent(SpotifySdkEvent.Error(category, friendly)) }
-            }
-
-            @JavascriptInterface
-            fun onStateChanged(stateJson: String) {
-                runCatching {
-                    val obj = json.parseToJsonElement(stateJson).jsonObject
-                    val event = SpotifySdkEvent.PlayerStateChanged(
-                        trackUri = obj["uri"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                        trackName = obj["name"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                        artistName = obj["artists"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                        albumName = obj["album"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                        albumArtUrl = obj["artUrl"]?.jsonPrimitive?.content?.takeIf { it.startsWith("https://") },
-                        isPlaying = !(obj["paused"]?.jsonPrimitive?.booleanOrNull ?: true),
-                        positionMs = obj["position"]?.jsonPrimitive?.longOrNull ?: 0L,
-                        durationMs = obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L,
-                        volumePercent = (((obj["volume"]?.jsonPrimitive?.doubleOrNull ?: 0.85) * 100.0).toInt()).coerceIn(0, 100)
-                    )
-                    mainHandler.post { onSdkEvent(event) }
-                }
-            }
-        }
-    }
+    val currentProvideToken by rememberUpdatedState(onProvideToken)
+    val currentSdkEvent by rememberUpdatedState(onSdkEvent)
 
     AndroidView(
         factory = { context ->
@@ -257,7 +213,14 @@ fun SpotifyWebPlaybackHost(
                         return !allowed
                     }
                 }
-                addJavascriptInterface(bridge, "KernSpotifyBridge")
+                val jsBridge = SpotifyJsBridge(
+                    mainHandler = mainHandler,
+                    json = json,
+                    controller = controller,
+                    onProvideToken = { cb -> currentProvideToken(cb) },
+                    onSdkEvent = { event -> currentSdkEvent(event) }
+                )
+                addJavascriptInterface(jsBridge, "KernSpotifyBridge")
                 controller.webView = this
                 loadDataWithBaseURL(
                     "https://sdk.scdn.co/",
@@ -282,12 +245,77 @@ fun SpotifyWebPlaybackHost(
     )
 }
 
+private class SpotifyJsBridge(
+    private val mainHandler: Handler,
+    private val json: Json,
+    private val controller: SpotifyWebSdkController,
+    private val onProvideToken: (callback: (String) -> Unit) -> Unit,
+    private val onSdkEvent: (SpotifySdkEvent) -> Unit
+) {
+    @JavascriptInterface
+    fun requestToken() {
+        onProvideToken { token ->
+            val quotedToken = org.json.JSONObject.quote(token)
+            mainHandler.post {
+                controller.webView?.evaluateJavascript(
+                    "window.__kernResolveToken && window.__kernResolveToken($quotedToken);",
+                    null
+                )
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun onReady(deviceId: String) {
+        val cleaned = deviceId.trim()
+        if (cleaned.isNotBlank()) {
+            mainHandler.post { onSdkEvent(SpotifySdkEvent.Ready(cleaned)) }
+        }
+    }
+
+    @JavascriptInterface
+    fun onNotReady(deviceId: String) {
+        mainHandler.post { onSdkEvent(SpotifySdkEvent.NotReady(deviceId.trim())) }
+    }
+
+    @JavascriptInterface
+    fun onSdkError(category: String, message: String) {
+        val friendly = when (category) {
+            "account_error" -> "Spotify Premium is required for in-app playback via the Web Playback SDK."
+            "authentication_error" -> "Spotify authentication error. Try reconnecting your account in Settings."
+            "initialization_error" -> "In-app Spotify player could not initialize DRM audio on this device: $message"
+            "autoplay_failed" -> "Tap Play again to activate in-app Spotify audio."
+            else -> message.ifBlank { "In-app Spotify playback error." }
+        }
+        mainHandler.post { onSdkEvent(SpotifySdkEvent.Error(category, friendly)) }
+    }
+
+    @JavascriptInterface
+    fun onStateChanged(stateJson: String) {
+        runCatching {
+            val obj = json.parseToJsonElement(stateJson).jsonObject
+            val event = SpotifySdkEvent.PlayerStateChanged(
+                trackUri = obj["uri"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                trackName = obj["name"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                artistName = obj["artists"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                albumName = obj["album"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                albumArtUrl = obj["artUrl"]?.jsonPrimitive?.content?.takeIf { it.startsWith("https://") },
+                isPlaying = !(obj["paused"]?.jsonPrimitive?.booleanOrNull ?: true),
+                positionMs = obj["position"]?.jsonPrimitive?.longOrNull ?: 0L,
+                durationMs = obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L,
+                volumePercent = (((obj["volume"]?.jsonPrimitive?.doubleOrNull ?: 0.85) * 100.0).toInt()).coerceIn(0, 100)
+            )
+            mainHandler.post { onSdkEvent(event) }
+        }
+    }
+}
+
 private const val SPOTIFY_PLAYER_HTML = """
 <!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Kern Music Spotify Player</title>
+  <title>Gonk Music Spotify Player</title>
 </head>
 <body>
 <script>
@@ -317,7 +345,7 @@ private const val SPOTIFY_PLAYER_HTML = """
           try { player.disconnect(); } catch (e) {}
         }
         player = new Spotify.Player({
-          name: 'Kern Music',
+          name: 'Gonk Music',
           getOAuthToken: function(cb) {
             pendingTokenCallbacks.push(cb);
             if (window.KernSpotifyBridge) {

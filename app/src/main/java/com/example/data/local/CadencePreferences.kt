@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -9,7 +10,9 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.repository.RepeatMode
 import com.example.data.repository.ScanMode
+import com.example.subsonic.SubsonicAudioQuality
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -33,7 +36,7 @@ enum class IpodChassisColor(val displayName: String) {
 }
 
 enum class AppInterfaceMode(val displayName: String, val subtitle: String) {
-    MODERN("Modern App", "Material 3 adaptive library and player"),
+    MODERN("Android", "Material 3 adaptive library and player"),
     IPOD("iPod", "Classic Click Wheel with split-screen LCD and Cover Flow"),
     ZUNE("Zune", "Zune HD typography-first touch hub on pure OLED black"),
     WINDOWS_MEDIA_PLAYER("Windows Media Player", "Windows 7 Frutiger Aero glass library and player");
@@ -41,6 +44,31 @@ enum class AppInterfaceMode(val displayName: String, val subtitle: String) {
     companion object {
         fun fromName(name: String?): AppInterfaceMode? =
             entries.firstOrNull { it.name == name }
+    }
+}
+
+enum class SettingsCategory(val title: String, val subtitle: String) {
+    APPEARANCE("Appearance", "Interface style, themes, accent colors, and album sorting"),
+    PLAYBACK("Playback", "Gapless playback, queue preloading, and streaming cache"),
+    LOCAL_MUSIC("Local Music", "Audio permissions, music folders, and library scans"),
+    PLEX("Plex", "Server login, stream quality, caching, and offline media"),
+    SUBSONIC("Subsonic / Navidrome", "Self-hosted server login, sync, and streaming quality"),
+    SPOTIFY("Spotify", "Account login, setup guide, and audio quality")
+}
+
+enum class PlexStreamCacheLimit(val displayName: String, val maxBytes: Long) {
+    OFF("Off", 0L),
+    MB_100("100 MB", 100L * 1024L * 1024L),
+    MB_250("250 MB", 250L * 1024L * 1024L),
+    MB_500("500 MB", 500L * 1024L * 1024L),
+    GB_1("1 GB", 1024L * 1024L * 1024L),
+    GB_2("2 GB", 2L * 1024L * 1024L * 1024L);
+
+    fun next(): PlexStreamCacheLimit = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromName(name: String?): PlexStreamCacheLimit =
+            entries.firstOrNull { it.name == name } ?: MB_250
     }
 }
 
@@ -133,6 +161,140 @@ enum class SpotifyAudioQuality(
     }
 }
 
+/**
+ * Plex Media Server streaming & download audio quality preference.
+ * ORIGINAL uses Direct Play (lossless FLAC/ALAC/WAV or original file).
+ * Bitrate presets use Plex Universal Audio Transcoder (MP3, AAC, Opus, or OGG Vorbis).
+ */
+enum class PlexAudioQuality(
+    val displayName: String,
+    val bitrateKbps: Int?,
+    val bitrateLabel: String,
+    val description: String
+) {
+    ORIGINAL("Original", null, "Direct Play", "Untouched original file from your Plex server"),
+    HIGH_320("320 kbps", 320, "320 kbps", "Maximum transcoded bitrate"),
+    MEDIUM_256("256 kbps", 256, "256 kbps", "High quality for mobile listening"),
+    STANDARD_192("192 kbps", 192, "192 kbps", "Balanced quality with moderate file size"),
+    BALANCED_160("160 kbps", 160, "160 kbps", "Sweet spot for AAC and Opus audio"),
+    DATA_SAVER_128("128 kbps", 128, "128 kbps", "Compact size for everyday listening"),
+    LOW_96("96 kbps", 96, "96 kbps", "Small files — great with Opus or AAC"),
+    ULTRA_SAVER_64("64 kbps", 64, "64 kbps", "Ultra-compact files — best with Opus");
+
+    fun next(): PlexAudioQuality = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromName(name: String?): PlexAudioQuality =
+            entries.firstOrNull { it.name == name } ?: ORIGINAL
+    }
+}
+
+/**
+ * Target transcoded audio format when downloading Plex tracks at a lower bitrate than Original.
+ */
+enum class PlexDownloadFormat(
+    val displayName: String,
+    val shortLabel: String,
+    val fileExtension: String,
+    val plexStartPath: String,
+    val plexContainer: String,
+    val plexAudioCodec: String,
+    val mimeType: String,
+    val description: String
+) {
+    MP3(
+        displayName = "MP3",
+        shortLabel = "MP3",
+        fileExtension = "mp3",
+        plexStartPath = "/music/:/transcode/universal/start.mp3",
+        plexContainer = "mp3",
+        plexAudioCodec = "mp3",
+        mimeType = "audio/mpeg",
+        description = "Universal compatibility with ID3v2.3 tags & cover art"
+    ),
+    AAC(
+        displayName = "AAC (M4A)",
+        shortLabel = "AAC",
+        fileExtension = "m4a",
+        plexStartPath = "/music/:/transcode/universal/start.aac",
+        plexContainer = "aac",
+        plexAudioCodec = "aac",
+        mimeType = "audio/mp4",
+        description = "High quality per bitrate in standard M4A container"
+    ),
+    OPUS(
+        displayName = "Opus (OGG)",
+        shortLabel = "OPUS",
+        fileExtension = "opus",
+        plexStartPath = "/music/:/transcode/universal/start.ogg",
+        plexContainer = "ogg",
+        plexAudioCodec = "opus",
+        mimeType = "audio/opus",
+        description = "Best efficiency & clarity at any bitrate (Ogg Opus)"
+    ),
+    OGG_VORBIS(
+        displayName = "OGG Vorbis",
+        shortLabel = "OGG",
+        fileExtension = "ogg",
+        plexStartPath = "/music/:/transcode/universal/start.ogg",
+        plexContainer = "ogg",
+        plexAudioCodec = "vorbis",
+        mimeType = "audio/ogg",
+        description = "Open Ogg Vorbis format with tags & cover art"
+    );
+
+    fun plexProfileExtra(): String =
+        "add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=$plexContainer&audioCodec=$plexAudioCodec)"
+
+    companion object {
+        fun fromName(name: String?): PlexDownloadFormat =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: MP3
+    }
+}
+
+/**
+ * Library album sorting preference.
+ * - BY_NAME: alphabetical by album title.
+ * - BY_ARTIST: alphabetical by artist name, then chronological by release year.
+ */
+enum class AlbumSortOrder(
+    val displayName: String,
+    val shortLabel: String,
+    val description: String
+) {
+    BY_NAME("Album Name", "Name", "Sort A–Z by album title"),
+    BY_ARTIST("Artist & Release Date", "Artist", "Sort by artist name, then release date");
+
+    fun toggle(): AlbumSortOrder = when (this) {
+        BY_NAME -> BY_ARTIST
+        BY_ARTIST -> BY_NAME
+    }
+
+    companion object {
+        fun fromName(name: String?): AlbumSortOrder =
+            entries.firstOrNull { it.name == name } ?: BY_NAME
+    }
+}
+
+/**
+ * Default landing tab for Android, Windows Media Player, and Zune interfaces.
+ */
+enum class DefaultLibraryTab(val displayName: String) {
+    HOME("Home"),
+    ARTISTS("Artists"),
+    ALBUMS("Albums"),
+    SONGS("Songs"),
+    GENRES("Genres"),
+    FAVORITES("Favourites"),
+    PLAYLISTS("Playlists");
+
+    companion object {
+        fun fromName(name: String?): DefaultLibraryTab =
+            entries.firstOrNull { it.name == name } ?: HOME
+    }
+}
+
+@Immutable
 data class CadenceSettings(
     val darkThemeOverride: Boolean? = null,
     val dynamicColorEnabled: Boolean = false,
@@ -143,14 +305,44 @@ data class CadenceSettings(
     val wmpAeroColor: WmpAeroColor = WmpAeroColor.SKY,
     val wmpVisualizer: WmpVisualizerPreset = WmpVisualizerPreset.ALCHEMY,
     val scanMode: ScanMode = ScanMode.FULL_SCAN,
+    val albumSortOrder: AlbumSortOrder = AlbumSortOrder.BY_NAME,
+    val defaultLibraryTab: DefaultLibraryTab = DefaultLibraryTab.HOME,
     val localMusicEnabled: Boolean = true,
     val spotifyEnabled: Boolean = false,
+    val plexEnabled: Boolean = false,
+    val subsonicEnabled: Boolean = false,
     val gaplessPlaybackEnabled: Boolean = true,
     val spotifyAudioQuality: SpotifyAudioQuality = SpotifyAudioQuality.AUTOMATIC,
+    val plexAudioQuality: PlexAudioQuality = PlexAudioQuality.ORIGINAL,
+    val plexDownloadFormat: PlexDownloadFormat = PlexDownloadFormat.MP3,
+    val subsonicAudioQuality: SubsonicAudioQuality = SubsonicAudioQuality.ORIGINAL,
+    val plexStreamCacheLimit: PlexStreamCacheLimit = PlexStreamCacheLimit.MB_250,
+    val plexPreloadNextCount: Int = 1,
+    val plexSaveOfflineLocally: Boolean = false,
+    val plexOfflineFolderUri: String? = null,
     val localTreeUris: Set<String> = emptySet(),
     val hasCompletedOnboarding: Boolean = false,
     val lastSyncTimestampMs: Long = 0L
 )
+
+const val HOME_AUTO_REFRESH_INTERVAL_MS: Long = 2L * 60L * 60L * 1000L
+
+@Immutable
+data class PersistedHomePicks(
+    val randomAlbumKeys: List<String> = emptyList(),
+    val randomArtistNames: List<String> = emptyList(),
+    val rediscoverTrackIds: List<String> = emptyList(),
+    val lastRefreshedAtMs: Long = 0L,
+    val shuffleSeed: Int = 1
+) {
+    val isEmpty: Boolean
+        get() = randomAlbumKeys.isEmpty() && randomArtistNames.isEmpty() && rediscoverTrackIds.isEmpty()
+
+    fun isStale(
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = HOME_AUTO_REFRESH_INTERVAL_MS
+    ): Boolean = lastRefreshedAtMs <= 0L || (nowMs - lastRefreshedAtMs) >= maxAgeMs
+}
 
 data class LastPlaybackSnapshot(
     val trackFileId: String? = null,
@@ -172,10 +364,22 @@ class CadencePreferences(private val context: Context) {
         val WMP_AERO_COLOR = stringPreferencesKey("wmp_aero_color")
         val WMP_VISUALIZER = stringPreferencesKey("wmp_visualizer")
         val LOCAL_SCAN_MODE = stringPreferencesKey("local_scan_mode")
+        val ALBUM_SORT_ORDER = stringPreferencesKey("album_sort_order")
+        val DEFAULT_LIBRARY_TAB = stringPreferencesKey("default_library_tab")
+        val RECENTLY_PLAYED_IDS = stringPreferencesKey("recently_played_ids")
         val LOCAL_MUSIC_ENABLED = booleanPreferencesKey("local_music_enabled")
         val SPOTIFY_ENABLED = booleanPreferencesKey("spotify_enabled")
+        val PLEX_ENABLED = booleanPreferencesKey("plex_enabled")
+        val SUBSONIC_ENABLED = booleanPreferencesKey("subsonic_enabled")
         val GAPLESS_PLAYBACK_ENABLED = booleanPreferencesKey("gapless_playback_enabled")
         val SPOTIFY_AUDIO_QUALITY = stringPreferencesKey("spotify_audio_quality")
+        val PLEX_AUDIO_QUALITY = stringPreferencesKey("plex_audio_quality")
+        val PLEX_DOWNLOAD_FORMAT = stringPreferencesKey("plex_download_format")
+        val SUBSONIC_AUDIO_QUALITY = stringPreferencesKey("subsonic_audio_quality")
+        val PLEX_STREAM_CACHE_LIMIT = stringPreferencesKey("plex_stream_cache_limit")
+        val PLEX_PRELOAD_NEXT_COUNT = longPreferencesKey("plex_preload_next_count")
+        val PLEX_SAVE_OFFLINE_LOCALLY = booleanPreferencesKey("plex_save_offline_locally")
+        val PLEX_OFFLINE_FOLDER_URI = stringPreferencesKey("plex_offline_folder_uri")
         val LOCAL_TREE_URIS = stringSetPreferencesKey("local_tree_uris")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val LAST_SYNC_MS = longPreferencesKey("last_sync_ms")
@@ -184,6 +388,11 @@ class CadencePreferences(private val context: Context) {
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
         val LAST_SHUFFLE = booleanPreferencesKey("last_shuffle")
         val LAST_REPEAT_MODE = stringPreferencesKey("last_repeat_mode")
+        val HOME_PICK_ALBUM_KEYS = stringPreferencesKey("home_pick_album_keys")
+        val HOME_PICK_ARTIST_NAMES = stringPreferencesKey("home_pick_artist_names")
+        val HOME_PICK_TRACK_IDS = stringPreferencesKey("home_pick_track_ids")
+        val HOME_LAST_REFRESH_MS = longPreferencesKey("home_last_refresh_ms")
+        val HOME_SHUFFLE_SEED = longPreferencesKey("home_shuffle_seed")
     }
 
     val settingsFlow: Flow<CadenceSettings> = context.cadenceDataStore.data.map { prefs ->
@@ -205,6 +414,13 @@ class CadencePreferences(private val context: Context) {
         val wmpAeroColor = WmpAeroColor.fromName(prefs[Keys.WMP_AERO_COLOR])
         val wmpVisualizer = WmpVisualizerPreset.fromName(prefs[Keys.WMP_VISUALIZER])
         val spotifyQuality = SpotifyAudioQuality.fromName(prefs[Keys.SPOTIFY_AUDIO_QUALITY])
+        val plexQuality = PlexAudioQuality.fromName(prefs[Keys.PLEX_AUDIO_QUALITY])
+        val plexDownloadFormat = PlexDownloadFormat.fromName(prefs[Keys.PLEX_DOWNLOAD_FORMAT])
+        val subsonicQuality = SubsonicAudioQuality.fromName(prefs[Keys.SUBSONIC_AUDIO_QUALITY])
+        val plexCacheLimit = PlexStreamCacheLimit.fromName(prefs[Keys.PLEX_STREAM_CACHE_LIMIT])
+        val plexPreloadCount = (prefs[Keys.PLEX_PRELOAD_NEXT_COUNT]?.toInt() ?: 1).coerceIn(0, 3)
+        val albumSortOrder = AlbumSortOrder.fromName(prefs[Keys.ALBUM_SORT_ORDER])
+        val defaultLibraryTab = DefaultLibraryTab.fromName(prefs[Keys.DEFAULT_LIBRARY_TAB])
         CadenceSettings(
             darkThemeOverride = darkOverride,
             dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR] ?: false,
@@ -215,14 +431,67 @@ class CadencePreferences(private val context: Context) {
             wmpAeroColor = wmpAeroColor,
             wmpVisualizer = wmpVisualizer,
             scanMode = scanMode,
+            albumSortOrder = albumSortOrder,
+            defaultLibraryTab = defaultLibraryTab,
             localMusicEnabled = prefs[Keys.LOCAL_MUSIC_ENABLED] ?: true,
             spotifyEnabled = prefs[Keys.SPOTIFY_ENABLED] ?: false,
+            plexEnabled = prefs[Keys.PLEX_ENABLED] ?: false,
+            subsonicEnabled = prefs[Keys.SUBSONIC_ENABLED] ?: false,
             gaplessPlaybackEnabled = prefs[Keys.GAPLESS_PLAYBACK_ENABLED] ?: true,
             spotifyAudioQuality = spotifyQuality,
+            plexAudioQuality = plexQuality,
+            plexDownloadFormat = plexDownloadFormat,
+            subsonicAudioQuality = subsonicQuality,
+            plexStreamCacheLimit = plexCacheLimit,
+            plexPreloadNextCount = plexPreloadCount,
+            plexSaveOfflineLocally = prefs[Keys.PLEX_SAVE_OFFLINE_LOCALLY] ?: false,
+            plexOfflineFolderUri = prefs[Keys.PLEX_OFFLINE_FOLDER_URI]?.takeIf { it.isNotBlank() },
             localTreeUris = prefs[Keys.LOCAL_TREE_URIS] ?: emptySet(),
             hasCompletedOnboarding = prefs[Keys.ONBOARDING_DONE] ?: false,
             lastSyncTimestampMs = prefs[Keys.LAST_SYNC_MS] ?: 0L
         )
+    }.distinctUntilChanged()
+
+    val recentlyPlayedIdsFlow: Flow<List<String>> = context.cadenceDataStore.data.map { prefs ->
+        prefs[Keys.RECENTLY_PLAYED_IDS]
+            ?.split('\n')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+    }.distinctUntilChanged()
+
+    val homePicksFlow: Flow<PersistedHomePicks> = context.cadenceDataStore.data.map { prefs ->
+        PersistedHomePicks(
+            randomAlbumKeys = prefs[Keys.HOME_PICK_ALBUM_KEYS]
+                ?.split('\n')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty(),
+            randomArtistNames = prefs[Keys.HOME_PICK_ARTIST_NAMES]
+                ?.split('\n')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty(),
+            rediscoverTrackIds = prefs[Keys.HOME_PICK_TRACK_IDS]
+                ?.split('\n')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty(),
+            lastRefreshedAtMs = prefs[Keys.HOME_LAST_REFRESH_MS] ?: 0L,
+            shuffleSeed = (prefs[Keys.HOME_SHUFFLE_SEED]?.toInt() ?: 1).coerceAtLeast(1)
+        )
+    }.distinctUntilChanged()
+
+    suspend fun readHomePicks(): PersistedHomePicks = homePicksFlow.first()
+
+    suspend fun saveHomePicks(picks: PersistedHomePicks) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.HOME_PICK_ALBUM_KEYS] = picks.randomAlbumKeys.joinToString("\n")
+            prefs[Keys.HOME_PICK_ARTIST_NAMES] = picks.randomArtistNames.joinToString("\n")
+            prefs[Keys.HOME_PICK_TRACK_IDS] = picks.rediscoverTrackIds.joinToString("\n")
+            prefs[Keys.HOME_LAST_REFRESH_MS] = picks.lastRefreshedAtMs.coerceAtLeast(0L)
+            prefs[Keys.HOME_SHUFFLE_SEED] = picks.shuffleSeed.coerceAtLeast(1).toLong()
+        }
     }
 
     suspend fun setDarkThemeOverride(isDark: Boolean) {
@@ -286,6 +555,32 @@ class CadencePreferences(private val context: Context) {
         }
     }
 
+    suspend fun setAlbumSortOrder(order: AlbumSortOrder) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.ALBUM_SORT_ORDER] = order.name
+        }
+    }
+
+    suspend fun setDefaultLibraryTab(tab: DefaultLibraryTab) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_LIBRARY_TAB] = tab.name
+        }
+    }
+
+    suspend fun recordRecentlyPlayed(trackFileId: String) {
+        val cleaned = trackFileId.trim()
+        if (cleaned.isEmpty()) return
+        context.cadenceDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENTLY_PLAYED_IDS]
+                ?.split('\n')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && it != cleaned }
+                .orEmpty()
+            val updated = (listOf(cleaned) + current).take(MAX_RECENTLY_PLAYED)
+            prefs[Keys.RECENTLY_PLAYED_IDS] = updated.joinToString("\n")
+        }
+    }
+
     suspend fun setLocalMusicEnabled(enabled: Boolean) {
         context.cadenceDataStore.edit { prefs ->
             prefs[Keys.LOCAL_MUSIC_ENABLED] = enabled
@@ -298,6 +593,18 @@ class CadencePreferences(private val context: Context) {
         }
     }
 
+    suspend fun setSubsonicEnabled(enabled: Boolean) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.SUBSONIC_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setSubsonicAudioQuality(quality: SubsonicAudioQuality) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.SUBSONIC_AUDIO_QUALITY] = quality.name
+        }
+    }
+
     suspend fun setGaplessPlaybackEnabled(enabled: Boolean) {
         context.cadenceDataStore.edit { prefs ->
             prefs[Keys.GAPLESS_PLAYBACK_ENABLED] = enabled
@@ -307,6 +614,52 @@ class CadencePreferences(private val context: Context) {
     suspend fun setSpotifyAudioQuality(quality: SpotifyAudioQuality) {
         context.cadenceDataStore.edit { prefs ->
             prefs[Keys.SPOTIFY_AUDIO_QUALITY] = quality.name
+        }
+    }
+
+    suspend fun setPlexEnabled(enabled: Boolean) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.PLEX_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setPlexAudioQuality(quality: PlexAudioQuality) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.PLEX_AUDIO_QUALITY] = quality.name
+        }
+    }
+
+    suspend fun setPlexDownloadFormat(format: PlexDownloadFormat) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.PLEX_DOWNLOAD_FORMAT] = format.name
+        }
+    }
+
+    suspend fun setPlexStreamCacheLimit(limit: PlexStreamCacheLimit) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.PLEX_STREAM_CACHE_LIMIT] = limit.name
+        }
+    }
+
+    suspend fun setPlexPreloadNextCount(count: Int) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.PLEX_PRELOAD_NEXT_COUNT] = count.coerceIn(0, 3).toLong()
+        }
+    }
+
+    suspend fun setPlexSaveOfflineLocally(enabled: Boolean) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.PLEX_SAVE_OFFLINE_LOCALLY] = enabled
+        }
+    }
+
+    suspend fun setPlexOfflineFolderUri(uri: String?) {
+        context.cadenceDataStore.edit { prefs ->
+            if (uri.isNullOrBlank()) {
+                prefs.remove(Keys.PLEX_OFFLINE_FOLDER_URI)
+            } else {
+                prefs[Keys.PLEX_OFFLINE_FOLDER_URI] = uri
+            }
         }
     }
 
@@ -397,5 +750,6 @@ class CadencePreferences(private val context: Context) {
 
     companion object {
         private const val MAX_SAVED_QUEUE_SIZE = 250
+        private const val MAX_RECENTLY_PLAYED = 40
     }
 }

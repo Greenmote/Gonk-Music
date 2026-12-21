@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,10 +21,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +42,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,10 +54,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +72,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import coil.ImageLoader
 import com.example.R
 import com.example.data.local.TrackEntity
@@ -75,6 +89,7 @@ import com.example.ui.components.CadenceArtwork
 import com.example.ui.components.SyncProgressBanner
 import com.example.ui.components.TrackOptionsSheet
 import com.example.ui.components.formatDuration
+import com.example.ui.screens.plex.PlexOfflineBadge
 import com.example.ui.screens.spotify.SpotifyCatalogSearchResultsView
 import com.example.ui.screens.spotify.SpotifyHomeContent
 import com.example.ui.screens.spotify.SpotifyPlaylistsContent
@@ -83,7 +98,7 @@ import com.example.ui.theme.CadenceMonoStyle
 @Composable
 fun MusicLibraryScreen(
     state: CadenceLibraryState,
-    playbackState: PlaybackUiState,
+    currentTrack: TrackEntity?,
     spotifyState: SpotifyUiState,
     isSpotifyActive: Boolean,
     spotifyActions: SpotifyDiscoveryActions,
@@ -91,6 +106,7 @@ fun MusicLibraryScreen(
     onSelectTab: (LibraryTab) -> Unit,
     onToggleSearch: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenFolders: () -> Unit,
     onScanAllAudio: () -> Unit,
     onOpenAlbum: (String) -> Unit,
@@ -99,9 +115,72 @@ fun MusicLibraryScreen(
     onPlayNext: (TrackEntity) -> Unit,
     onAddToQueue: (TrackEntity) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit = {},
+    onLongPressAlbum: (AlbumSummary) -> Unit = {},
+    onDownloadPlexTrack: (TrackEntity) -> Unit = {},
+    onRemovePlexDownload: (TrackEntity) -> Unit = {},
+    onReshuffleHome: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var optionsTrack by remember { mutableStateOf<TrackEntity?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+
+    val visibleTabs = remember(isSpotifyActive) {
+        buildList {
+            add(LibraryTab.HOME)
+            add(LibraryTab.ARTISTS)
+            add(LibraryTab.ALBUMS)
+            add(LibraryTab.SONGS)
+            if (isSpotifyActive) add(LibraryTab.PLAYLISTS)
+            add(LibraryTab.GENRES)
+            add(LibraryTab.FAVORITES)
+        }
+    }
+    val initialPage = remember(visibleTabs) {
+        visibleTabs.indexOf(state.selectedTab).takeIf { it >= 0 } ?: 0
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initialPage,
+        pageCount = { visibleTabs.size }
+    )
+
+    val tabRowScrollState = rememberScrollState()
+    val latestSelectedTab by rememberUpdatedState(state.selectedTab)
+    val latestOnSelectTab by rememberUpdatedState(onSelectTab)
+
+    // Keep ViewModel selectedTab synced when user swipes horizontally
+    LaunchedEffect(pagerState, visibleTabs) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                val swipedTab = visibleTabs.getOrNull(settled) ?: return@collect
+                if (swipedTab != latestSelectedTab) {
+                    latestOnSelectTab(swipedTab)
+                }
+            }
+    }
+    // Keep pager and tab strip synced when selectedTab changes programmatically or by tapping a pill
+    LaunchedEffect(state.selectedTab, visibleTabs) {
+        val targetIndex = visibleTabs.indexOf(state.selectedTab)
+        if (targetIndex >= 0) {
+            if (targetIndex != pagerState.currentPage) {
+                pagerState.animateScrollToPage(targetIndex)
+            }
+            if (targetIndex == 0) {
+                tabRowScrollState.animateScrollTo(0)
+            } else if (targetIndex == visibleTabs.lastIndex && tabRowScrollState.maxValue > 0) {
+                tabRowScrollState.animateScrollTo(tabRowScrollState.maxValue)
+            }
+        }
+    }
+
+    // Hoisted saveable scroll states so each tab remembers its scroll position across swipes & back navigation
+    val homeListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val albumsGridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
+    val artistsListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val songsListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val genresGridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
+    val favoritesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 
     val query = state.searchQuery.trim().lowercase()
     val filteredAlbums = remember(state.albums, query) {
@@ -152,16 +231,30 @@ fun MusicLibraryScreen(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            IconButton(
-                onClick = { onToggleSearch(!state.isSearchActive) },
-                modifier = Modifier.testTag("library_search_button")
-            ) {
-                Icon(
-                    imageVector = if (state.isSearchActive) Icons.Outlined.Close else Icons.Outlined.Search,
-                    contentDescription = stringResource(R.string.cd_search_library),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp)
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { onToggleSearch(!state.isSearchActive) },
+                    modifier = Modifier.testTag("library_search_button")
+                ) {
+                    Icon(
+                        imageVector = if (state.isSearchActive) Icons.Outlined.Close else Icons.Outlined.Search,
+                        contentDescription = stringResource(R.string.cd_search_library),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("library_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = stringResource(R.string.settings_title),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
 
@@ -172,10 +265,11 @@ fun MusicLibraryScreen(
                 onValueChange = onSearchQueryChange,
                 placeholder = {
                     Text(
-                        stringResource(
-                            if (isSpotifyActive) R.string.library_search_placeholder_spotify
-                            else R.string.library_search_placeholder
-                        )
+                        if (isSpotifyActive) {
+                            stringResource(R.string.library_search_placeholder_spotify)
+                        } else {
+                            stringResource(R.string.library_search_placeholder)
+                        }
                     )
                 },
                 singleLine = true,
@@ -187,61 +281,18 @@ fun MusicLibraryScreen(
             )
         }
 
-        // Category Pill Tabs (Home & Playlists strictly hidden when Spotify is off or logged out)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (isSpotifyActive) {
-                LibraryCategoryTab(
-                    label = stringResource(R.string.library_tab_home),
-                    selected = state.selectedTab == LibraryTab.HOME,
-                    onClick = { onSelectTab(LibraryTab.HOME) },
-                    modifier = Modifier.testTag("tab_home")
-                )
+        // Category Pill Tabs (isolated so pagerState.currentPage reads never recompose HorizontalPager)
+        LibraryCategoryTabsRow(
+            visibleTabs = visibleTabs,
+            currentPageProvider = { pagerState.currentPage },
+            scrollState = tabRowScrollState,
+            onSelectTab = { index, tab ->
+                onSelectTab(tab)
+                coroutineScope.launch {
+                    pagerState.animateScrollToPage(index)
+                }
             }
-            LibraryCategoryTab(
-                label = stringResource(R.string.library_tab_artists),
-                selected = state.selectedTab == LibraryTab.ARTISTS,
-                onClick = { onSelectTab(LibraryTab.ARTISTS) },
-                modifier = Modifier.testTag("tab_artists")
-            )
-            LibraryCategoryTab(
-                label = stringResource(R.string.library_tab_albums),
-                selected = state.selectedTab == LibraryTab.ALBUMS,
-                onClick = { onSelectTab(LibraryTab.ALBUMS) },
-                modifier = Modifier.testTag("tab_albums")
-            )
-            LibraryCategoryTab(
-                label = stringResource(R.string.library_tab_songs),
-                selected = state.selectedTab == LibraryTab.SONGS,
-                onClick = { onSelectTab(LibraryTab.SONGS) },
-                modifier = Modifier.testTag("tab_songs")
-            )
-            if (isSpotifyActive) {
-                LibraryCategoryTab(
-                    label = stringResource(R.string.library_tab_playlists),
-                    selected = state.selectedTab == LibraryTab.PLAYLISTS,
-                    onClick = { onSelectTab(LibraryTab.PLAYLISTS) },
-                    modifier = Modifier.testTag("tab_playlists")
-                )
-            }
-            LibraryCategoryTab(
-                label = stringResource(R.string.library_tab_genres),
-                selected = state.selectedTab == LibraryTab.GENRES,
-                onClick = { onSelectTab(LibraryTab.GENRES) },
-                modifier = Modifier.testTag("tab_genres")
-            )
-            LibraryCategoryTab(
-                label = stringResource(R.string.library_tab_favorites),
-                selected = state.selectedTab == LibraryTab.FAVORITES,
-                onClick = { onSelectTab(LibraryTab.FAVORITES) },
-                modifier = Modifier.testTag("tab_favorites")
-            )
-        }
+        )
 
         // Sync Banner
         SyncProgressBanner(
@@ -249,93 +300,135 @@ fun MusicLibraryScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )
 
-        // Main Library / Spotify Discovery Content
+        // Main Library / Spotify Discovery Content (swipeable across categories)
         val showSpotifyCatalogSearch = isSpotifyActive && state.isSearchActive && query.length >= 2
         if (showSpotifyCatalogSearch) {
-            SpotifyCatalogSearchResultsView(
-                query = state.searchQuery.trim(),
-                localArtists = filteredArtists,
-                localAlbums = filteredAlbums,
-                localSongs = filteredSongs,
-                spotifyState = spotifyState,
-                currentTrackId = playbackState.currentTrack?.fileId,
-                imageLoader = imageLoader,
-                actions = spotifyActions,
-                onOpenLocalArtist = onOpenArtist,
-                onOpenLocalAlbum = onOpenAlbum,
-                onPlayLocalTracks = { list, idx -> onPlayTracks(list, idx, false) },
-                onToggleLocalFavorite = onToggleFavorite
-            )
-        } else if (isSpotifyActive && state.selectedTab == LibraryTab.HOME) {
-            SpotifyHomeContent(
-                spotifyState = spotifyState,
-                currentTrackId = playbackState.currentTrack?.fileId,
-                imageLoader = imageLoader,
-                actions = spotifyActions
-            )
-        } else if (isSpotifyActive && state.selectedTab == LibraryTab.PLAYLISTS) {
-            SpotifyPlaylistsContent(
-                playlists = spotifyState.playlists,
-                query = query,
-                imageLoader = imageLoader,
-                onOpenPlaylist = spotifyActions.onOpenPlaylist
-            )
-        } else if (state.tracks.isEmpty()) {
-            LibraryEmptyState(
-                selectedTab = state.selectedTab,
-                onChooseFolders = onOpenFolders,
-                onScanAllAudio = onScanAllAudio
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                SpotifyCatalogSearchResultsView(
+                    query = state.searchQuery.trim(),
+                    localArtists = filteredArtists,
+                    localAlbums = filteredAlbums,
+                    localSongs = filteredSongs,
+                    spotifyState = spotifyState,
+                    currentTrackId = currentTrack?.fileId,
+                    imageLoader = imageLoader,
+                    actions = spotifyActions,
+                    onOpenLocalArtist = onOpenArtist,
+                    onOpenLocalAlbum = onOpenAlbum,
+                    onPlayLocalTracks = { list, idx -> onPlayTracks(list, idx, false) },
+                    onToggleLocalFavorite = onToggleFavorite
+                )
+            }
         } else {
-            when (state.selectedTab) {
-                LibraryTab.HOME,
-                LibraryTab.PLAYLISTS,
-                LibraryTab.ALBUMS -> AlbumsGridContent(
-                    albums = filteredAlbums,
-                    imageLoader = imageLoader,
-                    onOpenAlbum = onOpenAlbum
-                )
-                LibraryTab.ARTISTS -> ArtistsListContent(
-                    artists = filteredArtists,
-                    imageLoader = imageLoader,
-                    onOpenArtist = onOpenArtist
-                )
-                LibraryTab.SONGS -> SongsListContent(
-                    songs = filteredSongs,
-                    currentTrackId = playbackState.currentTrack?.fileId,
-                    imageLoader = imageLoader,
-                    onPlaySong = { index -> onPlayTracks(filteredSongs, index, false) },
-                    onToggleFavorite = onToggleFavorite,
-                    onOpenOptions = { optionsTrack = it }
-                )
-                LibraryTab.GENRES -> GenresGridContent(
-                    genres = filteredGenres,
-                    onPlayGenre = { genre -> onPlayTracks(genre.tracks, 0, true) }
-                )
-                LibraryTab.FAVORITES -> {
-                    if (filteredFavorites.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 24.dp, vertical = 32.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = stringResource(R.string.library_empty_favorites),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    } else {
-                        SongsListContent(
-                            songs = filteredFavorites,
-                            currentTrackId = playbackState.currentTrack?.fileId,
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 0,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) { pageIndex ->
+                val tab = visibleTabs.getOrElse(pageIndex) { LibraryTab.HOME }
+                when {
+                    tab == LibraryTab.HOME -> {
+                        LibraryHomeContent(
+                            state = state,
+                            currentTrackId = currentTrack?.fileId,
+                            spotifyState = spotifyState,
+                            isSpotifyActive = isSpotifyActive,
+                            spotifyActions = spotifyActions,
                             imageLoader = imageLoader,
-                            onPlaySong = { index -> onPlayTracks(filteredFavorites, index, false) },
+                            listState = homeListState,
+                            onOpenAlbum = onOpenAlbum,
+                            onOpenArtist = onOpenArtist,
+                            onPlayTracks = onPlayTracks,
+                            onLongPressAlbum = onLongPressAlbum,
+                            onLongPressTrack = onLongPressTrack,
                             onToggleFavorite = onToggleFavorite,
-                            onOpenOptions = { optionsTrack = it }
+                            onChooseFolders = onOpenFolders,
+                            onScanAllAudio = onScanAllAudio,
+                            onReshuffleHome = onReshuffleHome
                         )
+                    }
+                    isSpotifyActive && tab == LibraryTab.PLAYLISTS -> {
+                        SpotifyPlaylistsContent(
+                            playlists = spotifyState.playlists,
+                            query = query,
+                            imageLoader = imageLoader,
+                            onOpenPlaylist = spotifyActions.onOpenPlaylist
+                        )
+                    }
+                    state.tracks.isEmpty() -> {
+                        LibraryEmptyState(
+                            selectedTab = tab,
+                            onChooseFolders = onOpenFolders,
+                            onScanAllAudio = onScanAllAudio
+                        )
+                    }
+                    else -> {
+                        when (tab) {
+                            LibraryTab.HOME,
+                            LibraryTab.PLAYLISTS,
+                            LibraryTab.ALBUMS -> AlbumsGridContent(
+                                albums = filteredAlbums,
+                                gridState = albumsGridState,
+                                imageLoader = imageLoader,
+                                onOpenAlbum = onOpenAlbum,
+                                onLongPressAlbum = onLongPressAlbum
+                            )
+                            LibraryTab.ARTISTS -> ArtistsListContent(
+                                artists = filteredArtists,
+                                listState = artistsListState,
+                                imageLoader = imageLoader,
+                                onOpenArtist = onOpenArtist
+                            )
+                            LibraryTab.SONGS -> SongsListContent(
+                                songs = filteredSongs,
+                                listState = songsListState,
+                                currentTrackId = currentTrack?.fileId,
+                                imageLoader = imageLoader,
+                                onPlaySong = { index -> onPlayTracks(filteredSongs, index, false) },
+                                onLongPressSong = onLongPressTrack,
+                                onToggleFavorite = onToggleFavorite,
+                                onOpenOptions = { optionsTrack = it }
+                            )
+                            LibraryTab.GENRES -> GenresGridContent(
+                                genres = filteredGenres,
+                                gridState = genresGridState,
+                                onPlayGenre = { genre -> onPlayTracks(genre.tracks, 0, true) }
+                            )
+                            LibraryTab.FAVORITES -> {
+                                if (filteredFavorites.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.library_empty_favorites),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                } else {
+                                    SongsListContent(
+                                        songs = filteredFavorites,
+                                        listState = favoritesListState,
+                                        currentTrackId = currentTrack?.fileId,
+                                        imageLoader = imageLoader,
+                                        onPlaySong = { index -> onPlayTracks(filteredFavorites, index, false) },
+                                        onLongPressSong = onLongPressTrack,
+                                        onToggleFavorite = onToggleFavorite,
+                                        onOpenOptions = { optionsTrack = it }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -355,8 +448,49 @@ fun MusicLibraryScreen(
             },
             onGoToArtist = {
                 onOpenArtist(CadenceRepository.primaryArtistFor(selected))
-            }
+            },
+            onDownloadPlexTrack = if (selected.isPlexTrack) {
+                { onDownloadPlexTrack(selected) }
+            } else null,
+            onRemovePlexDownload = if (selected.isDownloadedPlexTrack) {
+                { onRemovePlexDownload(selected) }
+            } else null
         )
+    }
+}
+
+@Composable
+private fun LibraryCategoryTabsRow(
+    visibleTabs: List<LibraryTab>,
+    currentPageProvider: () -> Int,
+    scrollState: androidx.compose.foundation.ScrollState,
+    onSelectTab: (Int, LibraryTab) -> Unit
+) {
+    val activePage = currentPageProvider()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(scrollState)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        visibleTabs.forEachIndexed { index, tab ->
+            val label = when (tab) {
+                LibraryTab.HOME -> stringResource(R.string.library_tab_home)
+                LibraryTab.ARTISTS -> stringResource(R.string.library_tab_artists)
+                LibraryTab.ALBUMS -> stringResource(R.string.library_tab_albums)
+                LibraryTab.SONGS -> stringResource(R.string.library_tab_songs)
+                LibraryTab.PLAYLISTS -> stringResource(R.string.library_tab_playlists)
+                LibraryTab.GENRES -> stringResource(R.string.library_tab_genres)
+                LibraryTab.FAVORITES -> stringResource(R.string.library_tab_favorites)
+            }
+            LibraryCategoryTab(
+                label = label,
+                selected = activePage == index,
+                onClick = { onSelectTab(index, tab) },
+                modifier = Modifier.testTag("tab_${tab.name.lowercase()}")
+            )
+        }
     }
 }
 
@@ -514,13 +648,17 @@ private fun LibraryEmptyState(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumsGridContent(
     albums: List<AlbumSummary>,
+    gridState: LazyGridState,
     imageLoader: ImageLoader,
-    onOpenAlbum: (String) -> Unit
+    onOpenAlbum: (String) -> Unit,
+    onLongPressAlbum: (AlbumSummary) -> Unit
 ) {
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(minSize = 156.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -528,29 +666,47 @@ private fun AlbumsGridContent(
         modifier = Modifier.fillMaxSize()
     ) {
         items(albums, key = { it.key }) { album ->
+            val plexTracks = album.tracks.filter { it.isPlexTrack }
+            val hasOfflinePlex = plexTracks.isNotEmpty() && plexTracks.all { it.isDownloadedPlexTrack }
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable { onOpenAlbum(album.key) }
+                    .combinedClickable(
+                        onClick = { onOpenAlbum(album.key) },
+                        onLongClick = {
+                            if (plexTracks.isNotEmpty()) {
+                                onLongPressAlbum(album)
+                            }
+                        }
+                    )
                     .testTag("album_card_${album.key}")
             ) {
                 Column(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    CadenceArtwork(
-                        artworkUrl = album.artworkUrl,
-                        contentDescription = "${album.name} album artwork",
-                        imageLoader = imageLoader,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        fallbackLabel = album.name
-                    )
+                    Box {
+                        CadenceArtwork(
+                            artworkUrl = album.artworkUrl,
+                            contentDescription = "${album.name} album artwork",
+                            imageLoader = imageLoader,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            fallbackLabel = album.name
+                        )
+                        if (hasOfflinePlex) {
+                            PlexOfflineBadge(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                            )
+                        }
+                    }
                     Column {
                         Text(
                             text = album.name,
@@ -581,10 +737,12 @@ private fun AlbumsGridContent(
 @Composable
 private fun ArtistsListContent(
     artists: List<ArtistSummary>,
+    listState: LazyListState,
     imageLoader: ImageLoader,
     onOpenArtist: (String) -> Unit
 ) {
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxSize()
@@ -653,16 +811,20 @@ private fun ArtistsListContent(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SongsListContent(
     songs: List<TrackEntity>,
+    listState: LazyListState,
     currentTrackId: String?,
     imageLoader: ImageLoader,
     onPlaySong: (Int) -> Unit,
+    onLongPressSong: (TrackEntity) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
     onOpenOptions: (TrackEntity) -> Unit
 ) {
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxSize()
@@ -680,7 +842,16 @@ private fun SongsListContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable { onPlaySong(index) }
+                    .combinedClickable(
+                        onClick = { onPlaySong(index) },
+                        onLongClick = {
+                            if (track.isPlexTrack) {
+                                onLongPressSong(track)
+                            } else {
+                                onOpenOptions(track)
+                            }
+                        }
+                    )
                     .testTag("song_row_${track.fileId}")
             ) {
                 Row(
@@ -715,13 +886,22 @@ private fun SongsListContent(
                     }
 
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = track.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (track.isDownloadedPlexTrack) {
+                                PlexOfflineBadge()
+                            }
+                        }
                         Text(
                             text = "${track.artist} • ${formatDuration(track.durationMs)} • ${track.formatLabel}",
                             style = CadenceMonoStyle,
@@ -770,9 +950,11 @@ private fun SongsListContent(
 @Composable
 private fun GenresGridContent(
     genres: List<GenreSummary>,
+    gridState: LazyGridState,
     onPlayGenre: (GenreSummary) -> Unit
 ) {
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(minSize = 156.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Refresh
@@ -43,6 +44,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -109,7 +112,6 @@ fun SpotifyHomeContent(
 ) {
     val home = spotifyState.homeFeed
     var selectedFilter by remember { mutableStateOf(SpotifyHomeFilter.ALL) }
-    val userName = spotifyState.session.userDisplayName.takeIf { it.isNotBlank() }
 
     LazyColumn(
         contentPadding = PaddingValues(top = 6.dp, bottom = 108.dp),
@@ -285,9 +287,7 @@ fun SpotifyHomeContent(
             home.madeForYouPlaylists.isNotEmpty()
         ) {
             item(key = "made_for_you") {
-                SpotifySectionHeader(
-                    title = if (userName != null) "Made For $userName" else "Made For You"
-                )
+                SpotifySectionHeader(title = "Made For You")
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -385,49 +385,55 @@ fun SpotifyHomeContent(
             }
         }
 
-        // On Repeat (Short-term Heavy Rotation)
+        // On Repeat (Horizontal square carousel — matching real Spotify Home)
         if ((selectedFilter == SpotifyHomeFilter.ALL || selectedFilter == SpotifyHomeFilter.MUSIC) &&
             home.topTracks.isNotEmpty()
         ) {
-            item(key = "top_tracks_header") {
+            item(key = "top_tracks_carousel") {
                 SpotifySectionHeader(title = "On repeat")
-            }
-            itemsIndexed(
-                home.topTracks.take(8),
-                key = { idx, t -> "top_${idx}_${t.uri}" }
-            ) { idx, track ->
-                SpotifyCatalogTrackRow(
-                    track = track,
-                    isPlayingCurrent = track.uri == currentTrackId,
-                    isLiked = spotifyState.isUriSaved(track.uri),
-                    imageLoader = imageLoader,
-                    onClick = { actions.onPlayCatalogTracks(home.topTracks, idx, false) },
-                    onToggleLike = { actions.onToggleLikeTrack(track) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    itemsIndexed(
+                        home.topTracks.take(12),
+                        key = { idx, t -> "top_${idx}_${t.uri}" }
+                    ) { idx, track ->
+                        SpotifyTrackShelfCard(
+                            track = track,
+                            isPlaying = track.uri == currentTrackId,
+                            imageLoader = imageLoader,
+                            onClick = { actions.onPlayCatalogTracks(home.topTracks, idx, false) }
+                        )
+                    }
+                }
             }
         }
 
-        // Recently Played Songs
+        // Recently Played (Horizontal square carousel — matching real Spotify Home)
         if ((selectedFilter == SpotifyHomeFilter.ALL || selectedFilter == SpotifyHomeFilter.MUSIC) &&
             home.recentlyPlayedTracks.isNotEmpty()
         ) {
-            item(key = "recently_played_header") {
+            item(key = "recently_played_carousel") {
                 SpotifySectionHeader(title = "Recently played")
-            }
-            itemsIndexed(
-                home.recentlyPlayedTracks.take(8),
-                key = { idx, t -> "recent_${idx}_${t.uri}" }
-            ) { idx, track ->
-                SpotifyCatalogTrackRow(
-                    track = track,
-                    isPlayingCurrent = track.uri == currentTrackId,
-                    isLiked = spotifyState.isUriSaved(track.uri),
-                    imageLoader = imageLoader,
-                    onClick = { actions.onPlayCatalogTracks(home.recentlyPlayedTracks, idx, false) },
-                    onToggleLike = { actions.onToggleLikeTrack(track) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    itemsIndexed(
+                        home.recentlyPlayedTracks.take(12),
+                        key = { idx, t -> "recent_${idx}_${t.uri}" }
+                    ) { idx, track ->
+                        SpotifyTrackShelfCard(
+                            track = track,
+                            isPlaying = track.uri == currentTrackId,
+                            imageLoader = imageLoader,
+                            onClick = { actions.onPlayCatalogTracks(home.recentlyPlayedTracks, idx, false) }
+                        )
+                    }
+                }
             }
         }
 
@@ -455,11 +461,12 @@ fun SpotifyHomeContent(
 
         if (!home.isLoading && home.isEmpty) {
             item(key = "home_empty") {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(32.dp),
-                    contentAlignment = Alignment.Center
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
                         text = home.errorMessage ?: "Your Spotify recommendations will appear here as soon as Spotify finishes syncing.",
@@ -467,6 +474,14 @@ fun SpotifyHomeContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
+                    FilledTonalButton(
+                        onClick = actions.onRefreshHome,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("spotify_home_retry")
+                    ) {
+                        Text("Retry")
+                    }
                 }
             }
         }
@@ -1030,6 +1045,71 @@ fun SpotifyCatalogSearchResultsView(
 }
 
 @Composable
+private fun SpotifyTrackShelfCard(
+    track: SpotifyTrackItem,
+    isPlaying: Boolean,
+    imageLoader: ImageLoader,
+    onClick: () -> Unit
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .width(136.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+        ) {
+            CadenceArtwork(
+                artworkUrl = track.albumArtUrl,
+                contentDescription = track.name,
+                imageLoader = imageLoader,
+                modifier = Modifier.fillMaxSize(),
+                shape = RoundedCornerShape(10.dp),
+                fallbackLabel = track.name
+            )
+            if (isPlaying) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF1DB954),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Equalizer,
+                            contentDescription = "Playing",
+                            tint = Color.Black,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = track.name,
+            style = MaterialTheme.typography.titleSmall,
+            color = if (isPlaying) Color(0xFF1DB954) else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = track.artists,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 fun SpotifyArtistDetailScreen(
     spotifyState: SpotifyUiState,
     currentTrackId: String?,
@@ -1045,6 +1125,8 @@ fun SpotifyArtistDetailScreen(
         spotifyState.isUriSaved(artist.uri) ||
             spotifyState.followedArtists.any { it.id == artist.id }
         )
+    var showAllPopular by remember(artist?.id) { mutableStateOf(false) }
+    var showFullDiscography by remember(artist?.id) { mutableStateOf(false) }
     var selectedDiscographyFilter by remember(artist?.id) { mutableStateOf(ArtistDiscographyFilter.ALL) }
     val studioAlbums = remember(albums) { albums.filter { it.albumType.equals("album", ignoreCase = true) } }
     val singles = remember(albums) { albums.filter { it.albumType.equals("single", ignoreCase = true) } }
@@ -1057,30 +1139,20 @@ fun SpotifyArtistDetailScreen(
             ArtistDiscographyFilter.COMPILATIONS -> compilations
         }
     }
-    var selectedDiscographyFilter by remember(artist?.id) { mutableStateOf(ArtistDiscographyFilter.ALL) }
-    val studioAlbums = remember(albums) { albums.filter { it.albumType.equals("album", ignoreCase = true) } }
-    val singles = remember(albums) { albums.filter { it.albumType.equals("single", ignoreCase = true) } }
-    val compilations = remember(albums) { albums.filter { it.albumType.equals("compilation", ignoreCase = true) } }
-    val visibleReleases = remember(albums, studioAlbums, singles, compilations, selectedDiscographyFilter) {
-        when (selectedDiscographyFilter) {
-            ArtistDiscographyFilter.ALL -> albums
-            ArtistDiscographyFilter.ALBUMS -> studioAlbums
-            ArtistDiscographyFilter.SINGLES -> singles
-            ArtistDiscographyFilter.COMPILATIONS -> compilations
-        }
+    val displayedPopular = remember(topTracks, showAllPopular) {
+        if (showAllPopular) topTracks else topTracks.take(5)
     }
+    val latestRelease = remember(albums) {
+        albums.maxByOrNull { it.releaseDate.orEmpty() }
+    }
+    val spotifyGreen = Color(0xFF1DB954)
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+    if (artist == null) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+                .statusBarsPadding()
         ) {
             IconButton(onClick = onBack, modifier = Modifier.testTag("spotify_artist_back")) {
                 Icon(
@@ -1088,47 +1160,80 @@ fun SpotifyArtistDetailScreen(
                     contentDescription = stringResource(R.string.cd_back)
                 )
             }
-            Text(
-                text = artist?.name ?: "Spotify Artist",
-                style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        if (artist == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Select an artist to view their Spotify catalog.")
             }
-            return
         }
+        return
+    }
 
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = 108.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            item(key = "artist_hero") {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = 108.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+    ) {
+        // Authentic Spotify full-bleed edge-to-edge artist banner hero
+        item(key = "artist_hero_banner") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(296.dp)
+            ) {
+                CadenceArtwork(
+                    artworkUrl = artist.imageUrl,
+                    contentDescription = artist.name,
+                    imageLoader = imageLoader,
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(0.dp),
+                    fallbackLabel = artist.name
+                )
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.35f),
+                                0.45f to Color.Transparent,
+                                0.82f to Color.Black.copy(alpha = 0.72f),
+                                1.0f to MaterialTheme.colorScheme.surface
+                            )
+                        )
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(start = 12.dp, top = 8.dp)
                 ) {
-                    CadenceArtwork(
-                        artworkUrl = artist.imageUrl,
-                        contentDescription = artist.name,
-                        imageLoader = imageLoader,
-                        modifier = Modifier.size(144.dp),
-                        shape = CircleShape,
-                        fallbackLabel = artist.name
-                    )
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("spotify_artist_back")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
                         text = artist.name,
-                        style = MaterialTheme.typography.headlineMedium,
-                        textAlign = TextAlign.Center
+                        style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     val meta = buildString {
                         if (artist.followers > 0) {
@@ -1142,148 +1247,288 @@ fun SpotifyArtistDetailScreen(
                     if (meta.isNotBlank()) {
                         Text(
                             text = meta,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(top = 4.dp)
-                    ) {
-                        if (isFollowing) {
-                            FilledTonalButton(
-                                onClick = { actions.onToggleFollowArtist(artist) },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("spotify_artist_follow_button")
-                            ) {
-                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Following")
-                            }
-                        } else {
-                            Button(
-                                onClick = { actions.onToggleFollowArtist(artist) },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("spotify_artist_follow_button")
-                            ) {
-                                Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Follow")
-                            }
-                        }
-
-                        if (topTracks.isNotEmpty()) {
-                            OutlinedButton(
-                                onClick = { actions.onPlayCatalogTracks(topTracks, 0, true) },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("spotify_artist_shuffle_button")
-                            ) {
-                                Icon(Icons.Outlined.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Shuffle")
-                            }
-                        }
-                    }
                 }
             }
+        }
 
-            if (spotifyState.isLoadingDetail && topTracks.isEmpty() && albums.isEmpty()) {
-                item(key = "artist_loading") {
-                    Box(
+        // Authentic Spotify Action Bar: Follow pill on left, Shuffle + Spotify Green Play circle on right
+        item(key = "artist_action_bar") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (isFollowing) {
+                    FilledTonalButton(
+                        onClick = { actions.onToggleFollowArtist(artist) },
+                        shape = CircleShape,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
+                            .height(48.dp)
+                            .testTag("spotify_artist_follow_button")
                     ) {
-                        CircularProgressIndicator()
+                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Following")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { actions.onToggleFollowArtist(artist) },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("spotify_artist_follow_button")
+                    ) {
+                        Text("Follow", fontWeight = FontWeight.SemiBold)
                     }
                 }
-            }
 
-            if (topTracks.isNotEmpty()) {
-                item(key = "top_songs_header") {
-                    SpotifySectionHeader(title = "Popular Songs")
-                }
-                itemsIndexed(topTracks, key = { idx, t -> "att_${idx}_${t.uri}" }) { idx, track ->
-                    SpotifyCatalogTrackRow(
-                        track = track,
-                        indexNumber = idx + 1,
-                        isPlayingCurrent = track.uri == currentTrackId,
-                        isLiked = spotifyState.isUriSaved(track.uri),
-                        imageLoader = imageLoader,
-                        onClick = { actions.onPlayCatalogTracks(topTracks, idx, false) },
-                        onToggleLike = { actions.onToggleLikeTrack(track) },
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-            }
-
-            if (albums.isNotEmpty() || spotifyState.isLoadingMoreArtistAlbums) {
-                item(key = "artist_albums_header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                if (topTracks.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        IconButton(
+                            onClick = { actions.onPlayCatalogTracks(topTracks, 0, true) },
+                            modifier = Modifier.testTag("spotify_artist_shuffle_button")
                         ) {
-                            Text(
-                                text = "Discography (${albums.size})",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
+                            Icon(
+                                imageVector = Icons.Outlined.Shuffle,
+                                contentDescription = "Shuffle artist",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp)
                             )
-                            if (spotifyState.isLoadingMoreArtistAlbums) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Text(
-                                        text = "Loading all…",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
                         }
-
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            shape = CircleShape,
+                            color = spotifyGreen,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .clickable { actions.onPlayCatalogTracks(topTracks, 0, false) }
+                                .testTag("spotify_artist_play_button")
                         ) {
-                            val chips = buildList {
-                                add(ArtistDiscographyFilter.ALL to albums.size)
-                                if (studioAlbums.isNotEmpty()) add(ArtistDiscographyFilter.ALBUMS to studioAlbums.size)
-                                if (singles.isNotEmpty()) add(ArtistDiscographyFilter.SINGLES to singles.size)
-                                if (compilations.isNotEmpty()) add(ArtistDiscographyFilter.COMPILATIONS to compilations.size)
-                            }
-                            items(chips, key = { it.first.name }) { (filter, count) ->
-                                FilterChip(
-                                    selected = selectedDiscographyFilter == filter,
-                                    onClick = { selectedDiscographyFilter = filter },
-                                    label = { Text("${filter.label} ($count)") },
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("spotify_artist_discography_${filter.name.lowercase()}")
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = "Play artist",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(30.dp)
                                 )
                             }
                         }
                     }
                 }
+            }
+        }
 
+        if (spotifyState.isLoadingDetail && topTracks.isEmpty() && albums.isEmpty()) {
+            item(key = "artist_loading") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+        }
+
+        // Popular: Top 5 songs by default (real Spotify layout) with "See more" toggle for 6-10
+        if (topTracks.isNotEmpty()) {
+            item(key = "top_songs_header") {
+                SpotifySectionHeader(title = "Popular")
+            }
+            itemsIndexed(displayedPopular, key = { idx, t -> "att_${idx}_${t.uri}" }) { idx, track ->
+                SpotifyCatalogTrackRow(
+                    track = track,
+                    indexNumber = idx + 1,
+                    isPlayingCurrent = track.uri == currentTrackId,
+                    isLiked = spotifyState.isUriSaved(track.uri),
+                    imageLoader = imageLoader,
+                    onClick = { actions.onPlayCatalogTracks(topTracks, idx, false) },
+                    onToggleLike = { actions.onToggleLikeTrack(track) },
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+            if (topTracks.size > 5) {
+                item(key = "popular_see_more") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.Start
+                    ) {
+                        OutlinedButton(
+                            onClick = { showAllPopular = !showAllPopular },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("spotify_artist_popular_toggle")
+                        ) {
+                            Text(if (showAllPopular) "Show less" else "See more (${topTracks.size})")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Popular Releases & Compact Discography (horizontal shelf by default, expandable to full list)
+        if (albums.isNotEmpty() || spotifyState.isLoadingMoreArtistAlbums) {
+            item(key = "artist_releases_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (showFullDiscography) "Discography (${albums.size})" else "Popular releases",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (spotifyState.isLoadingMoreArtistAlbums) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = "Syncing…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else if (visibleReleases.size > 4) {
+                            OutlinedButton(
+                                onClick = { showFullDiscography = !showFullDiscography },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("spotify_artist_see_discography")
+                            ) {
+                                Text(if (showFullDiscography) "Compact view" else "See discography")
+                            }
+                        }
+                    }
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val chips = buildList {
+                            add(ArtistDiscographyFilter.ALL to albums.size)
+                            if (studioAlbums.isNotEmpty()) add(ArtistDiscographyFilter.ALBUMS to studioAlbums.size)
+                            if (singles.isNotEmpty()) add(ArtistDiscographyFilter.SINGLES to singles.size)
+                            if (compilations.isNotEmpty()) add(ArtistDiscographyFilter.COMPILATIONS to compilations.size)
+                        }
+                        items(chips, key = { it.first.name }) { (filter, count) ->
+                            FilterChip(
+                                selected = selectedDiscographyFilter == filter,
+                                onClick = { selectedDiscographyFilter = filter },
+                                label = { Text("${filter.label} ($count)") },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("spotify_artist_discography_${filter.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!showFullDiscography) {
+                // Compact Spotify view: Latest release highlight + horizontal Popular releases carousel
+                if (latestRelease != null && selectedDiscographyFilter == ArtistDiscographyFilter.ALL) {
+                    item(key = "artist_latest_release") {
+                        val albumSaved = spotifyState.isUriSaved(latestRelease.uri) ||
+                            spotifyState.savedAlbums.any { it.id == latestRelease.id }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { actions.onOpenAlbum(latestRelease) }
+                                .testTag("spotify_artist_latest_release")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CadenceArtwork(
+                                    artworkUrl = latestRelease.imageUrl,
+                                    contentDescription = latestRelease.name,
+                                    imageLoader = imageLoader,
+                                    modifier = Modifier.size(64.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    fallbackLabel = latestRelease.name
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "LATEST RELEASE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = spotifyGreen,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = latestRelease.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = listOfNotNull(
+                                            latestRelease.releaseYear,
+                                            latestRelease.albumType?.replaceFirstChar { it.uppercase() }
+                                        ).joinToString(" • "),
+                                        style = CadenceMonoStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { actions.onToggleSaveAlbum(latestRelease, latestRelease.inlineTracks) }
+                                ) {
+                                    Icon(
+                                        imageVector = if (albumSaved) Icons.Filled.Check else Icons.Outlined.Add,
+                                        contentDescription = stringResource(R.string.cd_spotify_save_library),
+                                        tint = if (albumSaved) spotifyGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "artist_releases_carousel") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(visibleReleases.take(16), key = { "aac_${it.id}" }) { album ->
+                            SpotifyAlbumCard(
+                                album = album,
+                                imageLoader = imageLoader,
+                                onClick = { actions.onOpenAlbum(album) }
+                            )
+                        }
+                    }
+                }
+            } else {
                 items(visibleReleases, key = { "aal_${it.id}" }) { album ->
                     val albumSaved = spotifyState.isUriSaved(album.uri) ||
                         spotifyState.savedAlbums.any { it.id == album.id }
@@ -1502,18 +1747,64 @@ fun SpotifyAlbumDetailScreen(
                 }
             }
 
-            itemsIndexed(tracks, key = { idx, t -> "alt_${idx}_${t.uri}" }) { idx, track ->
-                SpotifyCatalogTrackRow(
-                    track = track,
-                    indexNumber = track.trackNumber.takeIf { it > 0 } ?: (idx + 1),
-                    isPlayingCurrent = track.uri == currentTrackId,
-                    isLiked = spotifyState.isUriSaved(track.uri),
-                    imageLoader = imageLoader,
-                    showArtwork = false,
-                    onClick = { actions.onPlayCatalogTracks(tracks, idx, false) },
-                    onToggleLike = { actions.onToggleLikeTrack(track) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+            val orderedTracks = tracks.sortedWith(
+                compareBy<SpotifyTrackItem> { it.discNumber.takeIf { d -> d > 0 } ?: 1 }
+                    .thenBy { it.trackNumber.takeIf { n -> n > 0 } ?: Int.MAX_VALUE }
+            )
+            val discGroups = orderedTracks
+                .withIndex()
+                .groupBy { it.value.discNumber.takeIf { d -> d > 0 } ?: 1 }
+            val showDiscHeaders = discGroups.size > 1 || discGroups.keys.any { it > 1 }
+
+            discGroups.entries.forEachIndexed { discIdx, (discNum, discTracks) ->
+                if (showDiscHeaders) {
+                    item(key = "sp_disc_header_$discNum") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = if (discIdx == 0) 4.dp else 14.dp,
+                                    bottom = 4.dp
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Album,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Disc $discNum",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                        }
+                    }
+                }
+
+                items(discTracks, key = { "alt_${it.index}_${it.value.uri}" }) { indexed ->
+                    val idx = indexed.index
+                    val track = indexed.value
+                    SpotifyCatalogTrackRow(
+                        track = track,
+                        indexNumber = track.trackNumber.takeIf { it > 0 } ?: (idx + 1),
+                        isPlayingCurrent = track.uri == currentTrackId,
+                        isLiked = spotifyState.isUriSaved(track.uri),
+                        imageLoader = imageLoader,
+                        showArtwork = false,
+                        onClick = { actions.onPlayCatalogTracks(orderedTracks, idx, false) },
+                        onToggleLike = { actions.onToggleLikeTrack(track) },
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
             }
         }
     }

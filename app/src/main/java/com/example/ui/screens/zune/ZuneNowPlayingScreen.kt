@@ -1,8 +1,11 @@
 package com.example.ui.screens.zune
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,8 +41,6 @@ import androidx.compose.material.icons.outlined.RepeatOne
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,9 +54,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -67,8 +71,10 @@ import coil.ImageLoader
 import com.example.R
 import com.example.data.local.TrackEntity
 import com.example.data.repository.RepeatMode
+import com.example.lyrics.LyricsUiState
 import com.example.playback.PlaybackUiState
 import com.example.ui.components.CadenceArtwork
+import com.example.ui.components.SyncedLyricsPane
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.OpenSansFamily
 import com.example.ui.theme.SplineSansMonoFamily
@@ -78,11 +84,12 @@ import kotlinx.coroutines.launch
  * Iconic Zune HD Now Playing screen:
  * Atmospheric full-bleed artwork backdrop with oversized artist watermark typography,
  * sharp-edged square cover, Zune accent artist metadata, thin scrubber bar,
- * circular outlined transport deck, and swipeable "up next" queue pivot.
+ * circular outlined transport deck, and swipeable "lyrics" + "up next" queue pivots.
  */
 @Composable
 internal fun ZuneNowPlayingScreen(
     playbackState: PlaybackUiState,
+    lyricsState: LyricsUiState = LyricsUiState(),
     accentColor: Color,
     imageLoader: ImageLoader,
     onBack: () -> Unit,
@@ -96,10 +103,11 @@ internal fun ZuneNowPlayingScreen(
     onToggleFavorite: (TrackEntity) -> Unit,
     onJumpToQueueIndex: (Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
+    onRetryLyrics: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val track = playbackState.currentTrack
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
     val scope = rememberCoroutineScope()
 
     Box(
@@ -108,46 +116,13 @@ internal fun ZuneNowPlayingScreen(
             .background(ZuneColors.Background)
             .testTag("zune_now_playing_root")
     ) {
-        // Full-bleed atmospheric dimmed album art backdrop
+        // Full-bleed atmospheric dimmed album art backdrop (isolated from 500ms position ticks)
         if (track != null) {
-            CadenceArtwork(
+            ZuneNowPlayingBackdrop(
                 artworkUrl = track.artworkUrl,
-                contentDescription = "",
-                imageLoader = imageLoader,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(0.32f)
-                    .blur(26.dp),
-                shape = RectangleShape,
-                fallbackLabel = track.album
-            )
-            // Dramatic Zune OLED vignette gradient
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color(0xCC000000),
-                            0.35f to Color(0x88000000),
-                            0.72f to Color(0xEE000000),
-                            1f to Color(0xFF000000)
-                        )
-                    )
-            )
-            // Iconic Zune HD oversized faint artist watermark sweeping across upper backdrop
-            Text(
-                text = track.artist.lowercase(),
-                fontFamily = OpenSansFamily,
-                fontSize = 86.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-3).sp,
-                color = Color.White.copy(alpha = 0.06f),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier
-                    .statusBarsPadding()
-                    .padding(top = 34.dp)
+                albumLabel = track.album,
+                artistLabel = track.artist,
+                imageLoader = imageLoader
             )
         }
 
@@ -189,10 +164,10 @@ internal fun ZuneNowPlayingScreen(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .clickable { scope.launch { pagerState.animateScrollToPage(0) } }
-                            .padding(horizontal = 8.dp, vertical = 12.dp)
+                            .padding(horizontal = 7.dp, vertical = 12.dp)
                     )
                     Text(
-                        text = "up next (${playbackState.queue.size})",
+                        text = "lyrics",
                         fontFamily = OpenSansFamily,
                         fontSize = 15.sp,
                         fontWeight = if (pagerState.currentPage == 1) FontWeight.SemiBold else FontWeight.Light,
@@ -200,7 +175,19 @@ internal fun ZuneNowPlayingScreen(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .clickable { scope.launch { pagerState.animateScrollToPage(1) } }
-                            .padding(horizontal = 8.dp, vertical = 12.dp)
+                            .padding(horizontal = 7.dp, vertical = 12.dp)
+                            .testTag("zune_np_lyrics_tab")
+                    )
+                    Text(
+                        text = "up next (${playbackState.queue.size})",
+                        fontFamily = OpenSansFamily,
+                        fontSize = 15.sp,
+                        fontWeight = if (pagerState.currentPage == 2) FontWeight.SemiBold else FontWeight.Light,
+                        color = if (pagerState.currentPage == 2) accentColor else ZuneColors.TextMuted,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable { scope.launch { pagerState.animateScrollToPage(2) } }
+                            .padding(horizontal = 7.dp, vertical = 12.dp)
                             .testTag("zune_np_queue_tab")
                     )
                 }
@@ -253,27 +240,45 @@ internal fun ZuneNowPlayingScreen(
                 state = pagerState,
                 modifier = Modifier.weight(1f)
             ) { page ->
-                if (page == 0) {
-                    ZuneNowPlayingMainPage(
-                        track = track,
-                        playbackState = playbackState,
-                        accentColor = accentColor,
-                        imageLoader = imageLoader,
-                        onOpenArtist = { onOpenArtist(track.artist) },
-                        onSeekTo = onSeekTo,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onSkipPrevious = onSkipPrevious,
-                        onSkipNext = onSkipNext,
-                        onToggleShuffle = onToggleShuffle,
-                        onCycleRepeat = onCycleRepeat
-                    )
-                } else {
-                    ZuneQueuePage(
-                        playbackState = playbackState,
-                        accentColor = accentColor,
-                        onJumpToQueueIndex = onJumpToQueueIndex,
-                        onRemoveFromQueue = onRemoveFromQueue
-                    )
+                when (page) {
+                    0 -> {
+                        ZuneNowPlayingMainPage(
+                            track = track,
+                            playbackState = playbackState,
+                            accentColor = accentColor,
+                            imageLoader = imageLoader,
+                            onOpenArtist = { onOpenArtist(track.artist) },
+                            onSeekTo = onSeekTo,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSkipPrevious = onSkipPrevious,
+                            onSkipNext = onSkipNext,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat
+                        )
+                    }
+                    1 -> {
+                        SyncedLyricsPane(
+                            lyricsState = lyricsState,
+                            positionMs = playbackState.positionMs,
+                            onSeekTo = onSeekTo,
+                            onRetry = onRetryLyrics,
+                            activeColor = accentColor,
+                            textColor = ZuneColors.TextPrimary,
+                            mutedColor = ZuneColors.TextSecondary,
+                            badgeContainerColor = Color.White.copy(alpha = 0.1f),
+                            fontFamily = OpenSansFamily,
+                            activeFontSize = 23.sp,
+                            inactiveFontSize = 18.sp
+                        )
+                    }
+                    else -> {
+                        ZuneQueuePage(
+                            playbackState = playbackState,
+                            accentColor = accentColor,
+                            onJumpToQueueIndex = onJumpToQueueIndex,
+                            onRemoveFromQueue = onRemoveFromQueue
+                        )
+                    }
                 }
             }
         }
@@ -307,45 +312,33 @@ private fun ZuneNowPlayingMainPage(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 18.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         val isWide = maxWidth > maxHeight && maxWidth >= 560.dp
         val artSize = if (isWide) {
-            minOf(maxHeight * 0.78f, maxWidth * 0.42f, 300.dp)
+            minOf(maxHeight * 0.86f, maxWidth * 0.46f, 360.dp)
         } else {
-            minOf(maxWidth * 0.84f, (maxHeight - 280.dp).coerceAtLeast(160.dp), 320.dp)
+            minOf(maxWidth, (maxHeight - 224.dp).coerceAtLeast(210.dp), 420.dp)
         }
 
         val infoAndControls: @Composable (Modifier) -> Unit = { colModifier ->
             Column(
                 modifier = colModifier,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Iconic Zune HD left-aligned typographic track metadata
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
                         text = track.title,
                         fontFamily = OpenSansFamily,
-                        fontSize = 28.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Light,
-                        lineHeight = 33.sp,
-                        letterSpacing = (-0.6).sp,
+                        lineHeight = 28.sp,
+                        letterSpacing = (-0.5).sp,
                         color = ZuneColors.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = track.artist.lowercase(),
-                        fontFamily = OpenSansFamily,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = accentColor,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .clickable(onClick = onOpenArtist)
-                            .padding(vertical = 2.dp)
+                        overflow = TextOverflow.Ellipsis
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -353,13 +346,16 @@ private fun ZuneNowPlayingMainPage(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = track.album.lowercase(),
+                            text = track.artist.lowercase(),
                             fontFamily = OpenSansFamily,
-                            fontSize = 13.sp,
-                            color = ZuneColors.TextSecondary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = accentColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(onClick = onOpenArtist)
                         )
                         Text(
                             text = track.audioSpecLabel,
@@ -368,27 +364,31 @@ private fun ZuneNowPlayingMainPage(
                             color = ZuneColors.TextMuted
                         )
                     }
+                    Text(
+                        text = track.album.lowercase(),
+                        fontFamily = OpenSansFamily,
+                        fontSize = 12.sp,
+                        color = ZuneColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
-                // Sleek Zune Scrubber
-                Column {
-                    Slider(
-                        value = displayFraction.coerceIn(0f, 1f),
-                        onValueChange = { next ->
+                // Authentic sleek Zune progress bar with elapsed & remaining numbers directly below
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ZuneCompactScrubber(
+                        fraction = displayFraction.coerceIn(0f, 1f),
+                        accentColor = accentColor,
+                        onScrub = { next ->
                             isScrubbing = true
                             scrubFraction = next
                         },
-                        onValueChangeFinished = {
+                        onScrubFinished = { finalFraction ->
                             if (playbackState.durationMs > 0L) {
-                                onSeekTo((scrubFraction * playbackState.durationMs).toLong())
+                                onSeekTo((finalFraction * playbackState.durationMs).toLong())
                             }
                             isScrubbing = false
                         },
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = accentColor,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("zune_np_scrubber")
@@ -412,11 +412,11 @@ private fun ZuneNowPlayingMainPage(
                     }
                 }
 
-                // Zune HD Circular Outlined Transport Deck
+                // Zune HD Circular Outlined Transport Deck positioned lower on the page
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 8.dp),
+                        .padding(top = 2.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -434,7 +434,7 @@ private fun ZuneNowPlayingMainPage(
 
                     Box(
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(50.dp)
                             .clip(CircleShape)
                             .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
                             .clickable(onClick = onSkipPrevious)
@@ -451,7 +451,7 @@ private fun ZuneNowPlayingMainPage(
 
                     Box(
                         modifier = Modifier
-                            .size(68.dp)
+                            .size(64.dp)
                             .clip(CircleShape)
                             .background(if (playbackState.isPlaying) accentColor.copy(alpha = 0.18f) else Color.Transparent)
                             .border(
@@ -467,13 +467,13 @@ private fun ZuneNowPlayingMainPage(
                             imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = stringResource(R.string.cd_play_pause),
                             tint = Color.White,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(32.dp)
                         )
                     }
 
                     Box(
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(50.dp)
                             .clip(CircleShape)
                             .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
                             .clickable(onClick = onSkipNext)
@@ -511,9 +511,9 @@ private fun ZuneNowPlayingMainPage(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 820.dp),
+                    .widthIn(max = 860.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(28.dp)
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
             ) {
                 CadenceArtwork(
                     artworkUrl = track.artworkUrl,
@@ -523,7 +523,8 @@ private fun ZuneNowPlayingMainPage(
                         .size(artSize)
                         .border(1.dp, Color.White.copy(alpha = 0.14f), RectangleShape),
                     shape = RectangleShape,
-                    fallbackLabel = track.album
+                    fallbackLabel = track.album,
+                    decodeSizePx = 0
                 )
                 infoAndControls(Modifier.weight(1f))
             }
@@ -531,9 +532,9 @@ private fun ZuneNowPlayingMainPage(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 480.dp),
+                    .widthIn(max = 520.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceEvenly
+                verticalArrangement = Arrangement.Center
             ) {
                 CadenceArtwork(
                     artworkUrl = track.artworkUrl,
@@ -543,11 +544,76 @@ private fun ZuneNowPlayingMainPage(
                         .size(artSize)
                         .border(1.dp, Color.White.copy(alpha = 0.14f), RectangleShape),
                     shape = RectangleShape,
-                    fallbackLabel = track.album
+                    fallbackLabel = track.album,
+                    decodeSizePx = 0
                 )
+                Spacer(Modifier.height(14.dp))
                 infoAndControls(Modifier.fillMaxWidth())
             }
         }
+    }
+}
+
+@Composable
+private fun ZuneCompactScrubber(
+    fraction: Float,
+    accentColor: Color,
+    onScrub: (Float) -> Unit,
+    onScrubFinished: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var latestFraction by remember { mutableFloatStateOf(fraction) }
+    Canvas(
+        modifier = modifier
+            .height(22.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val target = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    latestFraction = target
+                    onScrub(target)
+                    onScrubFinished(target)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        val target = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        latestFraction = target
+                        onScrub(target)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val target = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        latestFraction = target
+                        onScrub(target)
+                    },
+                    onDragEnd = { onScrubFinished(latestFraction) },
+                    onDragCancel = { onScrubFinished(latestFraction) }
+                )
+            }
+    ) {
+        val barHeight = 3.dp.toPx()
+        val cy = size.height / 2f
+        val top = cy - barHeight / 2f
+        drawRect(
+            color = Color.White.copy(alpha = 0.22f),
+            topLeft = Offset(0f, top),
+            size = Size(size.width, barHeight)
+        )
+        val activeWidth = (size.width * fraction.coerceIn(0f, 1f)).coerceAtLeast(0f)
+        drawRect(
+            color = accentColor,
+            topLeft = Offset(0f, top),
+            size = Size(activeWidth, barHeight)
+        )
+        drawCircle(
+            color = Color.White,
+            radius = 5.dp.toPx(),
+            center = Offset(
+                activeWidth.coerceIn(5.dp.toPx(), (size.width - 5.dp.toPx()).coerceAtLeast(5.dp.toPx())),
+                cy
+            )
+        )
     }
 }
 
@@ -629,3 +695,53 @@ private fun ZuneQueuePage(
         }
     }
 }
+
+@Composable
+private fun ZuneNowPlayingBackdrop(
+    artworkUrl: String?,
+    albumLabel: String,
+    artistLabel: String,
+    imageLoader: ImageLoader
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        CadenceArtwork(
+            artworkUrl = artworkUrl,
+            contentDescription = "",
+            imageLoader = imageLoader,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(0.32f)
+                .blur(26.dp),
+            shape = RectangleShape,
+            fallbackLabel = albumLabel,
+            decodeSizePx = 96
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color(0xCC000000),
+                        0.35f to Color(0x88000000),
+                        0.72f to Color(0xEE000000),
+                        1f to Color(0xFF000000)
+                    )
+                )
+        )
+        Text(
+            text = artistLabel.lowercase(),
+            fontFamily = OpenSansFamily,
+            fontSize = 86.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-3).sp,
+            color = Color.White.copy(alpha = 0.06f),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+            modifier = Modifier
+                .statusBarsPadding()
+                .padding(top = 34.dp)
+        )
+    }
+}
+

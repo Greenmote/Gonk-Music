@@ -476,50 +476,71 @@ private fun IpodCoverFlowTrackCard(
             itemsIndexed(album.tracks, key = { _, track -> track.fileId }) { idx, track ->
                 val isSelected = idx == safeTrackIdx
                 val isPlaying = track.fileId == currentPlayingTrackId
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .let { base -> if (isSelected) base.background(highlightGradient) else base }
-                        .clickable { onPlayTrack(idx) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                        .testTag("cover_flow_track_${track.fileId}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (isPlaying) {
-                        Icon(
-                            imageVector = Icons.Filled.Equalizer,
-                            contentDescription = null,
-                            tint = if (isSelected) Color.White else Color(0xFF4FA2F8),
-                            modifier = Modifier.size(14.dp)
-                        )
-                    } else {
+                val currentDisc = track.discNumber?.takeIf { it > 0 } ?: 1
+                val prevDisc = if (idx > 0) {
+                    album.tracks[idx - 1].discNumber?.takeIf { it > 0 } ?: 1
+                } else null
+                val showDiscBanner = album.showsDiscHeaders && (idx == 0 || currentDisc != prevDisc)
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (showDiscBanner) {
                         Text(
-                            text = "${track.trackNumber ?: (idx + 1)}",
-                            fontFamily = SplineSansMonoFamily,
-                            fontSize = 11.sp,
-                            color = if (isSelected) Color.White.copy(alpha = 0.85f) else secondaryText
+                            text = "Disc $currentDisc",
+                            fontFamily = InstrumentSansFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = secondaryText,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(dividerColor.copy(alpha = 0.35f))
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
                         )
                     }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .let { base -> if (isSelected) base.background(highlightGradient) else base }
+                            .clickable { onPlayTrack(idx) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .testTag("cover_flow_track_${track.fileId}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isPlaying) {
+                            Icon(
+                                imageVector = Icons.Filled.Equalizer,
+                                contentDescription = null,
+                                tint = if (isSelected) Color.White else Color(0xFF4FA2F8),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "${track.trackNumber ?: (idx + 1)}",
+                                fontFamily = SplineSansMonoFamily,
+                                fontSize = 11.sp,
+                                color = if (isSelected) Color.White.copy(alpha = 0.85f) else secondaryText
+                            )
+                        }
 
-                    Text(
-                        text = track.title,
-                        fontFamily = InstrumentSansFamily,
-                        fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else primaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                        Text(
+                            text = track.title,
+                            fontFamily = InstrumentSansFamily,
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) Color.White else primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
 
-                    Text(
-                        text = formatDuration(track.durationMs),
-                        fontFamily = SplineSansMonoFamily,
-                        fontSize = 11.sp,
-                        color = if (isSelected) Color.White.copy(alpha = 0.9f) else secondaryText
-                    )
+                        Text(
+                            text = formatDuration(track.durationMs),
+                            fontFamily = SplineSansMonoFamily,
+                            fontSize = 11.sp,
+                            color = if (isSelected) Color.White.copy(alpha = 0.9f) else secondaryText
+                        )
+                    }
                 }
             }
         }

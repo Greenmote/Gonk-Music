@@ -128,7 +128,8 @@ class AudioHeaderTagParserTest {
             "ALBUM=Once",
             "GENRE=Symphonic Metal",
             "DATE=2004",
-            "TRACKNUMBER=03"
+            "TRACKNUMBER=03",
+            "DISCNUMBER=2/2"
         )
         val vcBuf = ByteArrayOutputStream()
         fun writeLeInt(v: Int) {
@@ -177,6 +178,7 @@ class AudioHeaderTagParserTest {
         assertEquals("Symphonic Metal", parsed.genre)
         assertEquals(2004, parsed.year)
         assertEquals(3, parsed.trackNumber)
+        assertEquals(2, parsed.discNumber)
         assertEquals(276_000L, parsed.durationMs)
         assertEquals("FLAC • 24-bit", parsed.audioSpecLabel)
         assertArrayEquals(fakeJpeg, parsed.embeddedArtworkBytes)
@@ -198,6 +200,7 @@ class AudioHeaderTagParserTest {
         addTextFrame("TCON", "(137)Symphonic Metal")
         addTextFrame("TYER", "2004")
         addTextFrame("TRCK", "6/11")
+        addTextFrame("TPOS", "2/2")
 
         // APIC frame
         val fakePng = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 9, 8, 7)
@@ -231,7 +234,77 @@ class AudioHeaderTagParserTest {
         assertEquals("Symphonic Metal", parsed.genre)
         assertEquals(2004, parsed.year)
         assertEquals(6, parsed.trackNumber)
+        assertEquals(2, parsed.discNumber)
         assertTrue(parsed.audioSpecLabel?.startsWith("MP3") == true)
         assertArrayEquals(fakePng, parsed.embeddedArtworkBytes)
+    }
+
+    @Test
+    fun parseFromPathAndName_extractsDiscNumberFromFolderAndFilenamePrefix() {
+        val fromFolder = AudioHeaderTagParser.parseFromPathAndName(
+            fileName = "01 - Hey You.flac",
+            folderPath = "Device / Music / Pink Floyd / The Wall (1979) / Disc 2",
+            mimeType = "audio/flac",
+            fileExtension = "flac"
+        )
+        assertEquals("Hey You", fromFolder.title)
+        assertEquals("Pink Floyd", fromFolder.artist)
+        assertEquals("The Wall", fromFolder.album)
+        assertEquals(2, fromFolder.discNumber)
+        assertEquals(1, fromFolder.trackNumber)
+        assertEquals(1979, fromFolder.year)
+
+        val fromFilename = AudioHeaderTagParser.parseFromPathAndName(
+            fileName = "2-03 - Comfortably Numb.flac",
+            folderPath = "Device / Music / Pink Floyd / The Wall",
+            mimeType = "audio/flac",
+            fileExtension = "flac"
+        )
+        assertEquals("Comfortably Numb", fromFilename.title)
+        assertEquals(2, fromFilename.discNumber)
+        assertEquals(3, fromFilename.trackNumber)
+    }
+
+    @Test
+    fun buildAlbums_ordersDisc2AfterDisc1InsteadOfInterleavingTrackNumbers() {
+        fun wallTrack(id: String, title: String, disc: Int?, trackNo: Int) = TrackEntity(
+            fileId = id,
+            fileName = "$title.flac",
+            title = title,
+            artist = "Pink Floyd",
+            albumArtist = "Pink Floyd",
+            album = "The Wall",
+            genre = "Progressive Rock",
+            year = 1979,
+            trackNumber = trackNo,
+            discNumber = disc,
+            durationMs = 240_000L,
+            sizeBytes = 20_000_000L,
+            mimeType = "audio/flac",
+            formatLabel = "FLAC",
+            audioSpecLabel = "FLAC",
+            folderId = "f1",
+            folderPath = "Device / Music / Pink Floyd / The Wall",
+            artworkUrl = null,
+            modifiedTime = "0"
+        )
+
+        val tracks = listOf(
+            wallTrack("d2t1", "Hey You", disc = 2, trackNo = 1),
+            wallTrack("d1t2", "The Thin Ice", disc = 1, trackNo = 2),
+            wallTrack("d2t2", "Is There Anybody Out There?", disc = 2, trackNo = 2),
+            wallTrack("d1t1", "In the Flesh?", disc = 1, trackNo = 1)
+        )
+
+        val albums = CadenceRepository.buildAlbums(tracks)
+        assertEquals(1, albums.size)
+        val album = albums.first()
+        assertTrue(album.showsDiscHeaders)
+        assertEquals(2, album.discCount)
+        assertEquals(listOf(1, 2), album.distinctDiscNumbers)
+        assertEquals(
+            listOf("In the Flesh?", "The Thin Ice", "Hey You", "Is There Anybody Out There?"),
+            album.tracks.map { it.title }
+        )
     }
 }

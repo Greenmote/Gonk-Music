@@ -1,20 +1,28 @@
 package com.example.ui.screens
 
 import android.os.Build
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,6 +42,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -70,6 +79,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -78,17 +89,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.ImageLoader
+import com.example.data.local.AlbumSortOrder
 import com.example.data.local.AppInterfaceMode
 import com.example.data.local.IpodChassisColor
+import com.example.data.local.PlexAudioQuality
+import com.example.data.local.PlexStreamCacheLimit
 import com.example.data.local.SpotifyAudioQuality
 import com.example.data.local.TrackEntity
+import com.example.data.repository.AlbumSummary
 import com.example.data.repository.RepeatMode
 import com.example.data.repository.SyncStatus
+import com.example.lyrics.LyricsUiState
 import com.example.playback.PlaybackUiState
+import com.example.plex.PlexUiState
 import com.example.spotify.SpotifyDiscoveryActions
 import com.example.spotify.SpotifyUiState
+import com.example.subsonic.SubsonicAudioQuality
+import com.example.subsonic.SubsonicUiState
 import com.example.ui.CadenceLibraryState
 import com.example.ui.components.CadenceArtwork
+import com.example.ui.components.IpodPlexDownloadProgressStrip
+import com.example.ui.components.SyncedLyricsPane
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.InstrumentSansFamily
 import com.example.ui.theme.SplineSansMonoFamily
@@ -97,10 +118,12 @@ import kotlinx.coroutines.delay
 private sealed interface IpodPage {
     data object Home : IpodPage
     data object SpotifyHome : IpodPage
+    data class SpotifyHomeSection(val sectionKey: String, val title: String) : IpodPage
     data object SpotifyPlaylists : IpodPage
     data object SpotifyPlaylistTracks : IpodPage
     data object SpotifySearch : IpodPage
     data object SpotifyArtist : IpodPage
+    data object SpotifyArtistDiscography : IpodPage
     data object SpotifyAlbum : IpodPage
     data object CoverFlow : IpodPage
     data object Artists : IpodPage
@@ -113,17 +136,31 @@ private sealed interface IpodPage {
     data class GenreTracks(val genreName: String) : IpodPage
     data object NowPlaying : IpodPage
     data object Settings : IpodPage
+    data object SettingsAppearance : IpodPage
+    data object SettingsPlayback : IpodPage
+    data object SettingsLocalMusic : IpodPage
+    data object SettingsPlex : IpodPage
+    data object SettingsSubsonic : IpodPage
+    data object SettingsSpotify : IpodPage
     data object InterfacePicker : IpodPage
     data object ChassisColorPicker : IpodPage
     data object SpotifyQualityPicker : IpodPage
+    data object PlexQualityPicker : IpodPage
+    data object SubsonicQualityPicker : IpodPage
+    data object PlexCacheLimitPicker : IpodPage
+    data object PlexPreloadPicker : IpodPage
+    data object PlexOfflineManager : IpodPage
+    data class PlexOfflineAlbumDetail(val albumKey: String, val albumName: String) : IpodPage
 }
 
 private fun IpodPage.isSpotifyOnlyPage(): Boolean = when (this) {
     IpodPage.SpotifyHome,
+    is IpodPage.SpotifyHomeSection,
     IpodPage.SpotifyPlaylists,
     IpodPage.SpotifyPlaylistTracks,
     IpodPage.SpotifySearch,
     IpodPage.SpotifyArtist,
+    IpodPage.SpotifyArtistDiscography,
     IpodPage.SpotifyAlbum -> true
     else -> false
 }
@@ -139,6 +176,7 @@ private data class IpodMenuEntry(
     val showChevron: Boolean = true,
     val isLikedAction: Boolean? = null,
     val onToggleLike: (() -> Unit)? = null,
+    val onLongSelect: (() -> Unit)? = null,
     val onSelect: () -> Unit
 )
 
@@ -156,11 +194,37 @@ fun IpodModeScreen(
     spotifyConnected: Boolean = false,
     spotifyState: SpotifyUiState = SpotifyUiState(),
     spotifyActions: SpotifyDiscoveryActions = SpotifyDiscoveryActions(),
+    plexState: PlexUiState = PlexUiState(),
+    plexConnected: Boolean = false,
+    plexServerName: String = "",
+    subsonicState: SubsonicUiState = SubsonicUiState(),
+    lyricsState: LyricsUiState = LyricsUiState(),
+    onRetryLyrics: () -> Unit = {},
     onToggleLocalMusic: (Boolean) -> Unit = {},
     onToggleSpotify: (Boolean) -> Unit = {},
+    onTogglePlex: (Boolean) -> Unit = {},
+    onToggleSubsonic: (Boolean) -> Unit = {},
     onToggleGaplessPlayback: (Boolean) -> Unit = {},
     onSelectSpotifyAudioQuality: (SpotifyAudioQuality) -> Unit = {},
+    onSelectPlexAudioQuality: (PlexAudioQuality) -> Unit = {},
+    onSelectSubsonicAudioQuality: (SubsonicAudioQuality) -> Unit = {},
+    onSelectPlexStreamCacheLimit: (PlexStreamCacheLimit) -> Unit = {},
+    onSelectPlexPreloadCount: (Int) -> Unit = {},
+    onClearPlexStreamCache: () -> Unit = {},
+    onTogglePlexSaveOfflineLocally: (Boolean) -> Unit = {},
+    onPickPlexOfflineFolder: () -> Unit = {},
+    onResetPlexOfflineFolder: () -> Unit = {},
+    onRemoveOfflinePlexTrack: (String) -> Unit = {},
+    onRemoveOfflinePlexAlbum: (String, List<String>) -> Unit = { _, _ -> },
+    onClearAllPlexOfflineDownloads: () -> Unit = {},
+    onOpenBatchDownloadAlbums: () -> Unit = {},
     onOpenSpotifySetupGuide: () -> Unit = {},
+    onOpenPlexLogin: () -> Unit = {},
+    onRescanPlexLibrary: () -> Unit = {},
+    onOpenSubsonicLogin: () -> Unit = {},
+    onRescanSubsonicLibrary: () -> Unit = {},
+    onDisconnectSubsonic: () -> Unit = {},
+    onSelectAlbumSortOrder: (AlbumSortOrder) -> Unit = {},
     onRescanLocalLibrary: () -> Unit,
     onPickLocalFolder: () -> Unit,
     onRequestLocalAudioPermission: () -> Unit,
@@ -172,25 +236,35 @@ fun IpodModeScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit = {},
+    onLongPressAlbum: (AlbumSummary) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val isSpotifyActive = libraryState.settings.spotifyEnabled && spotifyConnected
+    val context = LocalContext.current
+    val isSpotifyActive = !libraryState.isOffline && libraryState.settings.spotifyEnabled && spotifyConnected
     val pageStack = remember { mutableStateListOf<IpodPage>(IpodPage.Home) }
     val selectedIndexStack = remember { mutableStateListOf(0) }
-    // Keeps each page's last highlighted row so outgoing screens stay intact during slide transitions
+    // Keeps each page's last highlighted row AND exact scroll position across push/pop transitions
     val lastSelectionByPage = remember { mutableMapOf<IpodPage, Int>() }
+    val listStatesByPage = remember { mutableMapOf<IpodPage, LazyListState>() }
     // +1 = push forward (slide in from right), -1 = pop back (slide in from left)
     var navDirection by remember { mutableIntStateOf(1) }
     var spotifySearchQuery by remember { mutableStateOf("") }
+    var spotifyArtistShowAllPopular by remember { mutableStateOf(false) }
+    LaunchedEffect(spotifyState.selectedArtist?.id) {
+        spotifyArtistShowAllPopular = false
+    }
 
     // Cover Flow flip & track selection state
     var coverFlowFlipped by remember { mutableStateOf(false) }
     var coverFlowTrackIndex by remember { mutableIntStateOf(0) }
 
-    // Classic iPod Now Playing middle-button Favourite overlay (similar to iPod star rating mode)
-    var nowPlayingFavoriteMode by remember { mutableStateOf(false) }
+    // Classic iPod Now Playing center-button display modes: 0 = Artwork, 1 = Lyrics, 2 = Favourite
+    var nowPlayingDisplayMode by remember { mutableIntStateOf(0) }
     LaunchedEffect(playbackState.currentTrack?.fileId) {
-        nowPlayingFavoriteMode = false
+        if (nowPlayingDisplayMode == 2) {
+            nowPlayingDisplayMode = 0
+        }
     }
 
     // Strictly exit Spotify-only screens if Spotify is switched off or disconnected
@@ -210,7 +284,7 @@ fun IpodModeScreen(
     val currentSelection = selectedIndexStack.lastOrNull() ?: 0
 
     fun pushPage(page: IpodPage) {
-        nowPlayingFavoriteMode = false
+        if (nowPlayingDisplayMode == 2) nowPlayingDisplayMode = 0
         if (page == IpodPage.CoverFlow) {
             coverFlowFlipped = false
             coverFlowTrackIndex = 0
@@ -228,8 +302,8 @@ fun IpodModeScreen(
     }
 
     fun popPage() {
-        if (currentPage == IpodPage.NowPlaying && nowPlayingFavoriteMode) {
-            nowPlayingFavoriteMode = false
+        if (currentPage == IpodPage.NowPlaying && nowPlayingDisplayMode != 0) {
+            nowPlayingDisplayMode = 0
             return
         }
         if (currentPage == IpodPage.CoverFlow && coverFlowFlipped) {
@@ -237,7 +311,7 @@ fun IpodModeScreen(
             coverFlowTrackIndex = 0
             return
         }
-        nowPlayingFavoriteMode = false
+        nowPlayingDisplayMode = 0
         if (pageStack.size > 1) {
             lastSelectionByPage[currentPage] = currentSelection
             navDirection = -1
@@ -266,7 +340,7 @@ fun IpodModeScreen(
     BackHandler(
         enabled = pageStack.size > 1 ||
             (currentPage == IpodPage.CoverFlow && coverFlowFlipped) ||
-            (currentPage == IpodPage.NowPlaying && nowPlayingFavoriteMode)
+            (currentPage == IpodPage.NowPlaying && nowPlayingDisplayMode != 0)
     ) {
         popPage()
     }
@@ -278,7 +352,7 @@ fun IpodModeScreen(
                 add(
                     IpodMenuEntry("spotify_home", "Spotify Home") {
                         if (spotifyState.homeFeed.isEmpty && !spotifyState.homeFeed.isLoading) {
-                            spotifyActions.onRefreshHome()
+                            spotifyActions.onEnsureHomeLoaded()
                         }
                         pushPage(IpodPage.SpotifyHome)
                     }
@@ -334,20 +408,13 @@ fun IpodModeScreen(
                     )
                 )
             }
-            add(
-                IpodMenuEntry(
-                    id = "sp_home_refresh",
-                    label = if (home.isLoading) "Refreshing Home…" else "Refresh Recommendations",
-                    showChevron = false,
-                    onSelect = spotifyActions.onRefreshHome
-                )
-            )
-            home.jumpBackIn.take(8).forEach { entry ->
+            // Concise Quick Picks (up to 4) + structured category folders like real Spotify Home
+            home.jumpBackIn.take(4).forEach { entry ->
                 add(
                     IpodMenuEntry(
-                        id = "sp_home_jbi_${entry.id}",
+                        id = "sp_home_qp_${entry.id}",
                         label = entry.title,
-                        subtitle = "Jump Back In • ${entry.subtitle}",
+                        subtitle = "Quick Pick • ${entry.subtitle}",
                         artworkUrl = entry.imageUrl,
                         showArtwork = true
                     ) {
@@ -368,69 +435,103 @@ fun IpodModeScreen(
                     }
                 )
             }
-            home.madeForYouPlaylists.take(10).forEach { pl ->
+            if (home.madeForYouPlaylists.isNotEmpty()) {
                 add(
                     IpodMenuEntry(
-                        id = "sp_home_mfy_${pl.id}",
-                        label = pl.name,
-                        subtitle = "Made For You • ${pl.totalTracks} tracks",
-                        artworkUrl = pl.imageUrl,
-                        showArtwork = true
-                    ) {
-                        spotifyActions.onOpenPlaylist(pl)
-                        pushPage(IpodPage.SpotifyPlaylistTracks)
-                    }
+                        id = "sp_sec_mfy",
+                        label = "Made For You",
+                        trailingValue = "${home.madeForYouPlaylists.size}"
+                    ) { pushPage(IpodPage.SpotifyHomeSection("made_for_you", "Made For You")) }
                 )
             }
-            home.radioAndMixPlaylists.take(6).forEach { pl ->
+            if (home.topArtists.isNotEmpty()) {
                 add(
                     IpodMenuEntry(
-                        id = "sp_home_rad_${pl.id}",
-                        label = pl.name,
-                        subtitle = "Recommended Radio",
-                        artworkUrl = pl.imageUrl,
-                        showArtwork = true
-                    ) {
-                        spotifyActions.onOpenPlaylist(pl)
-                        pushPage(IpodPage.SpotifyPlaylistTracks)
-                    }
+                        id = "sp_sec_artists",
+                        label = "Your Favorite Artists",
+                        trailingValue = "${home.topArtists.size}"
+                    ) { pushPage(IpodPage.SpotifyHomeSection("top_artists", "Favorite Artists")) }
                 )
             }
-            home.topArtists.take(10).forEach { artist ->
+            if (home.newReleases.isNotEmpty()) {
                 add(
                     IpodMenuEntry(
-                        id = "sp_home_artist_${artist.id}",
-                        label = artist.name,
-                        subtitle = "Favorite Artist",
-                        artworkUrl = artist.imageUrl,
-                        showArtwork = true
-                    ) {
-                        spotifyActions.onOpenArtist(artist)
-                        pushPage(IpodPage.SpotifyArtist)
-                    }
+                        id = "sp_sec_releases",
+                        label = "New Releases For You",
+                        trailingValue = "${home.newReleases.size}"
+                    ) { pushPage(IpodPage.SpotifyHomeSection("new_releases", "New Releases")) }
                 )
             }
-            home.newReleases.take(10).forEach { album ->
+            if (home.topTracks.isNotEmpty()) {
                 add(
                     IpodMenuEntry(
-                        id = "sp_home_album_${album.id}",
-                        label = album.name,
-                        subtitle = "New Release • ${album.artists}",
-                        artworkUrl = album.imageUrl,
-                        showArtwork = true
-                    ) {
-                        spotifyActions.onOpenAlbum(album)
-                        pushPage(IpodPage.SpotifyAlbum)
-                    }
+                        id = "sp_sec_repeat",
+                        label = "On Repeat",
+                        trailingValue = "${home.topTracks.size}"
+                    ) { pushPage(IpodPage.SpotifyHomeSection("on_repeat", "On Repeat")) }
                 )
             }
-            home.moreLikeShelves.forEachIndexed { shelfIdx, shelf ->
-                shelf.artists.take(5).forEach { artist ->
+            if (home.recentlyPlayedTracks.isNotEmpty()) {
+                add(
+                    IpodMenuEntry(
+                        id = "sp_sec_recent",
+                        label = "Recently Played",
+                        trailingValue = "${home.recentlyPlayedTracks.size}"
+                    ) { pushPage(IpodPage.SpotifyHomeSection("recently_played", "Recently Played")) }
+                )
+            }
+            if (home.radioAndMixPlaylists.isNotEmpty()) {
+                add(
+                    IpodMenuEntry(
+                        id = "sp_sec_radio",
+                        label = "Recommended Radio",
+                        trailingValue = "${home.radioAndMixPlaylists.size}"
+                    ) { pushPage(IpodPage.SpotifyHomeSection("radio", "Recommended Radio")) }
+                )
+            }
+            home.moreLikeShelves.forEachIndexed { idx, shelf ->
+                if (shelf.artists.isNotEmpty()) {
                     add(
                         IpodMenuEntry(
-                            id = "sp_home_mla_${shelfIdx}_${artist.id}",
+                            id = "sp_sec_mla_$idx",
+                            label = "More Like ${shelf.seedArtistName}",
+                            trailingValue = "${shelf.artists.size}"
+                        ) { pushPage(IpodPage.SpotifyHomeSection("more_like_$idx", "More Like ${shelf.seedArtistName}")) }
+                    )
+                }
+            }
+            add(
+                IpodMenuEntry(
+                    id = "sp_home_refresh",
+                    label = if (home.isLoading) "Refreshing Home…" else "Refresh Home",
+                    showChevron = false,
+                    onSelect = spotifyActions.onRefreshHome
+                )
+            )
+        }
+        is IpodPage.SpotifyHomeSection -> buildList {
+            val home = spotifyState.homeFeed
+            when {
+                page.sectionKey == "made_for_you" -> home.madeForYouPlaylists.forEach { pl ->
+                    add(
+                        IpodMenuEntry(
+                            id = "sp_mfy_${pl.id}",
+                            label = pl.name,
+                            subtitle = "${pl.totalTracks} tracks",
+                            artworkUrl = pl.imageUrl,
+                            showArtwork = true
+                        ) {
+                            spotifyActions.onOpenPlaylist(pl)
+                            pushPage(IpodPage.SpotifyPlaylistTracks)
+                        }
+                    )
+                }
+                page.sectionKey == "top_artists" -> home.topArtists.forEach { artist ->
+                    add(
+                        IpodMenuEntry(
+                            id = "sp_art_${artist.id}",
                             label = artist.name,
-                            subtitle = "More like ${shelf.seedArtistName}",
+                            subtitle = "Artist",
                             artworkUrl = artist.imageUrl,
                             showArtwork = true
                         ) {
@@ -439,42 +540,88 @@ fun IpodModeScreen(
                         }
                     )
                 }
-            }
-            home.topTracks.take(8).forEachIndexed { idx, track ->
-                add(
-                    IpodMenuEntry(
-                        id = "sp_home_top_${idx}_${track.id}",
-                        label = track.name,
-                        subtitle = "On Repeat • ${track.artists}",
-                        artworkUrl = track.albumArtUrl,
-                        showArtwork = true,
-                        trailingValue = formatDuration(track.durationMs),
-                        showChevron = false,
-                        isLikedAction = spotifyState.isUriSaved(track.uri),
-                        onToggleLike = { spotifyActions.onToggleLikeTrack(track) }
-                    ) {
-                        spotifyActions.onPlayCatalogTracks(home.topTracks, idx, false)
-                        pushPage(IpodPage.NowPlaying)
+                page.sectionKey == "new_releases" -> home.newReleases.forEach { album ->
+                    add(
+                        IpodMenuEntry(
+                            id = "sp_rel_${album.id}",
+                            label = album.name,
+                            subtitle = album.artists,
+                            artworkUrl = album.imageUrl,
+                            showArtwork = true,
+                            trailingValue = album.releaseYear
+                        ) {
+                            spotifyActions.onOpenAlbum(album)
+                            pushPage(IpodPage.SpotifyAlbum)
+                        }
+                    )
+                }
+                page.sectionKey == "on_repeat" -> home.topTracks.forEachIndexed { idx, track ->
+                    add(
+                        IpodMenuEntry(
+                            id = "sp_rep_${idx}_${track.id}",
+                            label = track.name,
+                            subtitle = track.artists,
+                            artworkUrl = track.albumArtUrl,
+                            showArtwork = true,
+                            trailingValue = formatDuration(track.durationMs),
+                            showChevron = false,
+                            isLikedAction = spotifyState.isUriSaved(track.uri),
+                            onToggleLike = { spotifyActions.onToggleLikeTrack(track) }
+                        ) {
+                            spotifyActions.onPlayCatalogTracks(home.topTracks, idx, false)
+                            pushPage(IpodPage.NowPlaying)
+                        }
+                    )
+                }
+                page.sectionKey == "recently_played" -> home.recentlyPlayedTracks.forEachIndexed { idx, track ->
+                    add(
+                        IpodMenuEntry(
+                            id = "sp_rec_${idx}_${track.id}",
+                            label = track.name,
+                            subtitle = track.artists,
+                            artworkUrl = track.albumArtUrl,
+                            showArtwork = true,
+                            trailingValue = formatDuration(track.durationMs),
+                            showChevron = false,
+                            isLikedAction = spotifyState.isUriSaved(track.uri),
+                            onToggleLike = { spotifyActions.onToggleLikeTrack(track) }
+                        ) {
+                            spotifyActions.onPlayCatalogTracks(home.recentlyPlayedTracks, idx, false)
+                            pushPage(IpodPage.NowPlaying)
+                        }
+                    )
+                }
+                page.sectionKey == "radio" -> home.radioAndMixPlaylists.forEach { pl ->
+                    add(
+                        IpodMenuEntry(
+                            id = "sp_rad_${pl.id}",
+                            label = pl.name,
+                            subtitle = pl.ownerName.ifBlank { "Spotify Radio" },
+                            artworkUrl = pl.imageUrl,
+                            showArtwork = true
+                        ) {
+                            spotifyActions.onOpenPlaylist(pl)
+                            pushPage(IpodPage.SpotifyPlaylistTracks)
+                        }
+                    )
+                }
+                page.sectionKey.startsWith("more_like_") -> {
+                    val idx = page.sectionKey.removePrefix("more_like_").toIntOrNull() ?: 0
+                    home.moreLikeShelves.getOrNull(idx)?.artists?.forEach { artist ->
+                        add(
+                            IpodMenuEntry(
+                                id = "sp_mla_${idx}_${artist.id}",
+                                label = artist.name,
+                                subtitle = "Artist",
+                                artworkUrl = artist.imageUrl,
+                                showArtwork = true
+                            ) {
+                                spotifyActions.onOpenArtist(artist)
+                                pushPage(IpodPage.SpotifyArtist)
+                            }
+                        )
                     }
-                )
-            }
-            home.recentlyPlayedTracks.take(8).forEachIndexed { idx, track ->
-                add(
-                    IpodMenuEntry(
-                        id = "sp_home_recent_${idx}_${track.id}",
-                        label = track.name,
-                        subtitle = "Recently Played • ${track.artists}",
-                        artworkUrl = track.albumArtUrl,
-                        showArtwork = true,
-                        trailingValue = formatDuration(track.durationMs),
-                        showChevron = false,
-                        isLikedAction = spotifyState.isUriSaved(track.uri),
-                        onToggleLike = { spotifyActions.onToggleLikeTrack(track) }
-                    ) {
-                        spotifyActions.onPlayCatalogTracks(home.recentlyPlayedTracks, idx, false)
-                        pushPage(IpodPage.NowPlaying)
-                    }
-                )
+                }
             }
         }
         IpodPage.SpotifyPlaylists -> spotifyState.playlists.map { pl ->
@@ -597,20 +744,21 @@ fun IpodModeScreen(
             if (artist != null) {
                 val isFollowing = spotifyState.isUriSaved(artist.uri) ||
                     spotifyState.followedArtists.any { it.id == artist.id }
-                add(
-                    IpodMenuEntry(
-                        id = "sp_artist_follow_${artist.id}",
-                        label = if (isFollowing) "Following Artist" else "Follow Artist",
-                        trailingValue = if (isFollowing) "✓" else "+",
-                        showChevron = false,
-                        onSelect = { spotifyActions.onToggleFollowArtist(artist) }
-                    )
-                )
                 if (topTracks.isNotEmpty()) {
                     add(
                         IpodMenuEntry(
+                            id = "sp_artist_play_${artist.id}",
+                            label = "Play Popular",
+                            showChevron = false
+                        ) {
+                            spotifyActions.onPlayCatalogTracks(topTracks, 0, false)
+                            pushPage(IpodPage.NowPlaying)
+                        }
+                    )
+                    add(
+                        IpodMenuEntry(
                             id = "sp_artist_shuffle_${artist.id}",
-                            label = "Shuffle Top Songs",
+                            label = "Shuffle",
                             showChevron = false
                         ) {
                             spotifyActions.onPlayCatalogTracks(topTracks, 0, true)
@@ -618,12 +766,23 @@ fun IpodModeScreen(
                         }
                     )
                 }
-                topTracks.forEachIndexed { idx, track ->
+                add(
+                    IpodMenuEntry(
+                        id = "sp_artist_follow_${artist.id}",
+                        label = if (isFollowing) "Following" else "Follow",
+                        trailingValue = if (isFollowing) "✓" else "+",
+                        showChevron = false,
+                        onSelect = { spotifyActions.onToggleFollowArtist(artist) }
+                    )
+                )
+                // Top 5 Popular by default with See more / Show less toggle (matching real Spotify)
+                val visiblePopular = if (spotifyArtistShowAllPopular) topTracks else topTracks.take(5)
+                visiblePopular.forEachIndexed { idx, track ->
                     add(
                         IpodMenuEntry(
                             id = "sp_artist_top_${idx}_${track.id}",
-                            label = track.name,
-                            subtitle = "Top Song • ${track.albumName}",
+                            label = "${idx + 1}. ${track.name}",
+                            subtitle = "Popular • ${track.albumName}",
                             artworkUrl = track.albumArtUrl,
                             showArtwork = true,
                             trailingValue = formatDuration(track.durationMs),
@@ -636,7 +795,38 @@ fun IpodModeScreen(
                         }
                     )
                 }
-                albums.forEach { album ->
+                if (topTracks.size > 5) {
+                    add(
+                        IpodMenuEntry(
+                            id = "sp_artist_more_popular",
+                            label = if (spotifyArtistShowAllPopular) "Show Less Popular" else "See More Popular (${topTracks.size})",
+                            showChevron = false,
+                            onSelect = { spotifyArtistShowAllPopular = !spotifyArtistShowAllPopular }
+                        )
+                    )
+                }
+                // Latest Release highlight + compact Popular Releases + See Discography drill-down
+                val sortedReleases = albums.sortedByDescending { it.releaseDate.orEmpty() }
+                val latestRelease = sortedReleases.firstOrNull()
+                if (latestRelease != null) {
+                    add(
+                        IpodMenuEntry(
+                            id = "sp_artist_latest_${latestRelease.id}",
+                            label = latestRelease.name,
+                            subtitle = buildString {
+                                append("Latest Release")
+                                latestRelease.releaseYear?.let { append(" • $it") }
+                            },
+                            artworkUrl = latestRelease.imageUrl,
+                            showArtwork = true
+                        ) {
+                            spotifyActions.onOpenAlbum(latestRelease)
+                            pushPage(IpodPage.SpotifyAlbum)
+                        }
+                    )
+                }
+                val restReleases = sortedReleases.drop(1)
+                restReleases.take(4).forEach { album ->
                     val saved = spotifyState.isUriSaved(album.uri) ||
                         spotifyState.savedAlbums.any { it.id == album.id }
                     add(
@@ -656,7 +846,40 @@ fun IpodModeScreen(
                         }
                     )
                 }
+                if (albums.size > 5) {
+                    add(
+                        IpodMenuEntry(
+                            id = "sp_artist_discography",
+                            label = "See Discography",
+                            trailingValue = "${albums.size}"
+                        ) {
+                            pushPage(IpodPage.SpotifyArtistDiscography)
+                        }
+                    )
+                }
             }
+        }
+        IpodPage.SpotifyArtistDiscography -> {
+            spotifyState.selectedArtistAlbums
+                .sortedByDescending { it.releaseDate.orEmpty() }
+                .map { album ->
+                    val saved = spotifyState.isUriSaved(album.uri) ||
+                        spotifyState.savedAlbums.any { it.id == album.id }
+                    IpodMenuEntry(
+                        id = "sp_disc_${album.id}",
+                        label = album.name,
+                        subtitle = buildString {
+                            append(album.albumType?.replaceFirstChar { it.uppercase() } ?: "Album")
+                            album.releaseYear?.let { append(" • $it") }
+                            if (saved) append(" • Saved")
+                        },
+                        artworkUrl = album.imageUrl,
+                        showArtwork = true
+                    ) {
+                        spotifyActions.onOpenAlbum(album)
+                        pushPage(IpodPage.SpotifyAlbum)
+                    }
+                }
         }
         IpodPage.SpotifyAlbum -> buildList {
             val album = spotifyState.selectedAlbum
@@ -726,6 +949,7 @@ fun IpodModeScreen(
                     )
                 }
                 artist?.albums?.forEach { album ->
+                    val hasPlex = album.tracks.any { it.isPlexTrack }
                     add(
                         IpodMenuEntry(
                             id = "album_${album.key}",
@@ -733,7 +957,8 @@ fun IpodModeScreen(
                             subtitle = album.year?.toString(),
                             artworkUrl = album.artworkUrl,
                             showArtwork = true,
-                            trailingValue = "${album.trackCount}"
+                            trailingValue = "${album.trackCount}",
+                            onLongSelect = if (hasPlex) ({ onLongPressAlbum(album) }) else null
                         ) {
                             pushPage(IpodPage.AlbumTracks(album.key, album.name))
                         }
@@ -742,13 +967,15 @@ fun IpodModeScreen(
             }
         }
         IpodPage.Albums -> libraryState.albums.map { album ->
+            val hasPlex = album.tracks.any { it.isPlexTrack }
             IpodMenuEntry(
                 id = "album_${album.key}",
                 label = album.name,
                 subtitle = album.artist,
                 artworkUrl = album.artworkUrl,
                 showArtwork = true,
-                trailingValue = "${album.trackCount}"
+                trailingValue = "${album.trackCount}",
+                onLongSelect = if (hasPlex) ({ onLongPressAlbum(album) }) else null
             ) {
                 pushPage(IpodPage.AlbumTracks(album.key, album.name))
             }
@@ -756,14 +983,23 @@ fun IpodModeScreen(
         is IpodPage.AlbumTracks -> {
             val album = libraryState.albums.firstOrNull { it.key == page.albumKey }
             album?.tracks?.mapIndexed { idx, track ->
+                val discPrefix = if (album.showsDiscHeaders) {
+                    "Disc ${track.discNumber?.takeIf { it > 0 } ?: 1} • "
+                } else ""
+                val subtitleText = buildString {
+                    append(discPrefix)
+                    append(track.artist)
+                    if (track.isDownloadedPlexTrack) append(" • Offline")
+                }
                 IpodMenuEntry(
                     id = "track_${track.fileId}",
                     label = track.title,
-                    subtitle = track.artist,
+                    subtitle = subtitleText,
                     artworkUrl = track.artworkUrl ?: album.artworkUrl,
                     showArtwork = true,
                     trailingValue = formatDuration(track.durationMs),
-                    showChevron = false
+                    showChevron = false,
+                    onLongSelect = if (track.isPlexTrack) ({ onLongPressTrack(track) }) else null
                 ) {
                     onPlayTracks(album.tracks, idx, false)
                     pushPage(IpodPage.NowPlaying)
@@ -774,11 +1010,12 @@ fun IpodModeScreen(
             IpodMenuEntry(
                 id = "song_${track.fileId}",
                 label = track.title,
-                subtitle = track.artist,
+                subtitle = if (track.isDownloadedPlexTrack) "${track.artist} • Offline" else track.artist,
                 artworkUrl = track.artworkUrl,
                 showArtwork = true,
                 trailingValue = formatDuration(track.durationMs),
-                showChevron = false
+                showChevron = false,
+                onLongSelect = if (track.isPlexTrack) ({ onLongPressTrack(track) }) else null
             ) {
                 onPlayTracks(libraryState.tracks, idx, false)
                 pushPage(IpodPage.NowPlaying)
@@ -799,11 +1036,12 @@ fun IpodModeScreen(
                 IpodMenuEntry(
                     id = "fav_${track.fileId}",
                     label = track.title,
-                    subtitle = track.artist,
+                    subtitle = if (track.isDownloadedPlexTrack) "${track.artist} • Offline" else track.artist,
                     artworkUrl = track.artworkUrl,
                     showArtwork = true,
                     trailingValue = formatDuration(track.durationMs),
-                    showChevron = false
+                    showChevron = false,
+                    onLongSelect = if (track.isPlexTrack) ({ onLongPressTrack(track) }) else null
                 ) {
                     onPlayTracks(favoriteTracks, idx, false)
                     pushPage(IpodPage.NowPlaying)
@@ -816,27 +1054,132 @@ fun IpodModeScreen(
                 IpodMenuEntry(
                     id = "gtrack_${track.fileId}",
                     label = track.title,
-                    subtitle = track.artist,
+                    subtitle = if (track.isDownloadedPlexTrack) "${track.artist} • Offline" else track.artist,
                     artworkUrl = track.artworkUrl,
                     showArtwork = true,
                     trailingValue = formatDuration(track.durationMs),
-                    showChevron = false
+                    showChevron = false,
+                    onLongSelect = if (track.isPlexTrack) ({ onLongPressTrack(track) }) else null
                 ) {
                     onPlayTracks(genre.tracks, idx, false)
                     pushPage(IpodPage.NowPlaying)
                 }
             }.orEmpty()
         }
-        IpodPage.Settings -> buildList {
-            add(
-                IpodMenuEntry(
-                    id = "interface_setting",
-                    label = "Interface",
-                    trailingValue = libraryState.settings.interfaceMode.displayName,
-                    showChevron = true,
-                    onSelect = { pushPage(IpodPage.InterfacePicker) }
-                )
+        IpodPage.Settings -> listOf(
+            IpodMenuEntry(
+                id = "cat_appearance",
+                label = "Appearance",
+                trailingValue = libraryState.settings.interfaceMode.displayName,
+                showChevron = true,
+                onSelect = { pushPage(IpodPage.SettingsAppearance) }
+            ),
+            IpodMenuEntry(
+                id = "cat_playback",
+                label = "Playback",
+                trailingValue = if (libraryState.settings.gaplessPlaybackEnabled) "Gapless" else "Standard",
+                showChevron = true,
+                onSelect = { pushPage(IpodPage.SettingsPlayback) }
+            ),
+            IpodMenuEntry(
+                id = "cat_local_music",
+                label = "Local Music",
+                trailingValue = if (libraryState.settings.localMusicEnabled) "On" else "Off",
+                showChevron = true,
+                onSelect = { pushPage(IpodPage.SettingsLocalMusic) }
+            ),
+            IpodMenuEntry(
+                id = "cat_plex",
+                label = "Plex",
+                trailingValue = if (plexConnected) plexServerName.ifBlank { "Connected" } else if (libraryState.settings.plexEnabled) "Sign in" else "Off",
+                showChevron = true,
+                onSelect = { pushPage(IpodPage.SettingsPlex) }
+            ),
+            IpodMenuEntry(
+                id = "cat_subsonic",
+                label = "Subsonic / Navidrome",
+                trailingValue = if (subsonicState.session.isConnected) subsonicState.session.displayServerName else if (libraryState.settings.subsonicEnabled) "Connect" else "Off",
+                showChevron = true,
+                onSelect = { pushPage(IpodPage.SettingsSubsonic) }
+            ),
+            IpodMenuEntry(
+                id = "cat_spotify",
+                label = "Spotify",
+                trailingValue = if (spotifyConnected) "Connected" else if (libraryState.settings.spotifyEnabled) "Connect" else "Off",
+                showChevron = true,
+                onSelect = { pushPage(IpodPage.SettingsSpotify) }
             )
+        )
+        IpodPage.SettingsAppearance -> listOf(
+            IpodMenuEntry(
+                id = "interface_setting",
+                label = "Interface",
+                trailingValue = libraryState.settings.interfaceMode.displayName,
+                showChevron = true,
+                onSelect = { pushPage(IpodPage.InterfacePicker) }
+            ),
+            IpodMenuEntry(
+                id = "chassis_finish",
+                label = "Chassis Color",
+                swatchColor = chassisColor.toPalette().swatch,
+                trailingValue = chassisColor.displayName,
+                showChevron = true,
+                onSelect = { pushPage(IpodPage.ChassisColorPicker) }
+            ),
+            IpodMenuEntry(
+                id = "dark_mode_setting",
+                label = "Dark Mode",
+                trailingValue = when (darkThemeOverride) {
+                    false -> "Light"
+                    true -> "Dark"
+                    null -> "Device"
+                },
+                showChevron = false,
+                onSelect = onCycleDarkMode
+            ),
+            IpodMenuEntry(
+                id = "album_sort_setting",
+                label = "Sort Albums",
+                trailingValue = libraryState.settings.albumSortOrder.shortLabel,
+                showChevron = false,
+                onSelect = { onSelectAlbumSortOrder(libraryState.settings.albumSortOrder.toggle()) }
+            )
+        )
+        IpodPage.SettingsPlayback -> listOf(
+            IpodMenuEntry(
+                id = "gapless_setting",
+                label = "Gapless Playback",
+                trailingValue = if (libraryState.settings.gaplessPlaybackEnabled) "On" else "Off",
+                showChevron = false,
+                onSelect = { onToggleGaplessPlayback(!libraryState.settings.gaplessPlaybackEnabled) }
+            ),
+            IpodMenuEntry(
+                id = "shuffle_setting",
+                label = "Shuffle",
+                trailingValue = if (playbackState.shuffleEnabled) "Songs" else "Off",
+                showChevron = false,
+                onSelect = onToggleShuffle
+            ),
+            IpodMenuEntry(
+                id = "repeat_setting",
+                label = "Repeat",
+                trailingValue = when (playbackState.repeatMode) {
+                    RepeatMode.OFF -> "Off"
+                    RepeatMode.ALL -> "All"
+                    RepeatMode.ONE -> "One"
+                },
+                showChevron = false,
+                onSelect = onCycleRepeat
+            ),
+            IpodMenuEntry(
+                id = "preload_next_setting",
+                label = "Preload Next Songs",
+                trailingValue = if (libraryState.settings.plexPreloadNextCount == 0) "Off" else "${libraryState.settings.plexPreloadNextCount}",
+                showChevron = true,
+                onSelect = { pushPage(IpodPage.PlexPreloadPicker) }
+            )
+        )
+        IpodPage.SettingsLocalMusic -> buildList {
             add(
                 IpodMenuEntry(
                     id = "local_music_toggle",
@@ -844,33 +1187,6 @@ fun IpodModeScreen(
                     trailingValue = if (libraryState.settings.localMusicEnabled) "On" else "Off",
                     showChevron = false,
                     onSelect = { onToggleLocalMusic(!libraryState.settings.localMusicEnabled) }
-                )
-            )
-            add(
-                IpodMenuEntry(
-                    id = "spotify_toggle",
-                    label = "Spotify",
-                    trailingValue = if (libraryState.settings.spotifyEnabled) "On" else "Off",
-                    showChevron = false,
-                    onSelect = { onToggleSpotify(!libraryState.settings.spotifyEnabled) }
-                )
-            )
-            add(
-                IpodMenuEntry(
-                    id = "spotify_quality",
-                    label = "Spotify Quality",
-                    trailingValue = libraryState.settings.spotifyAudioQuality.displayName,
-                    showChevron = true,
-                    onSelect = { pushPage(IpodPage.SpotifyQualityPicker) }
-                )
-            )
-            add(
-                IpodMenuEntry(
-                    id = "spotify_setup",
-                    label = "Spotify Setup",
-                    trailingValue = if (spotifyConnected) "Connected" else "Connect",
-                    showChevron = true,
-                    onSelect = onOpenSpotifySetupGuide
                 )
             )
             add(
@@ -899,61 +1215,224 @@ fun IpodModeScreen(
                     )
                 )
             }
+        }
+        IpodPage.SettingsPlex -> buildList {
+            val cacheUsedStr = Formatter.formatShortFileSize(context, plexState.streamCacheBytes)
             add(
                 IpodMenuEntry(
-                    id = "gapless_setting",
-                    label = "Gapless Playback",
-                    trailingValue = if (libraryState.settings.gaplessPlaybackEnabled) "On" else "Off",
+                    id = "plex_toggle",
+                    label = "Plex Server",
+                    trailingValue = if (libraryState.settings.plexEnabled) "On" else "Off",
                     showChevron = false,
-                    onSelect = { onToggleGaplessPlayback(!libraryState.settings.gaplessPlaybackEnabled) }
+                    onSelect = { onTogglePlex(!libraryState.settings.plexEnabled) }
                 )
             )
             add(
                 IpodMenuEntry(
-                    id = "shuffle_setting",
-                    label = "Shuffle",
-                    trailingValue = if (playbackState.shuffleEnabled) "Songs" else "Off",
-                    showChevron = false,
-                    onSelect = onToggleShuffle
-                )
-            )
-            add(
-                IpodMenuEntry(
-                    id = "repeat_setting",
-                    label = "Repeat",
-                    trailingValue = when (playbackState.repeatMode) {
-                        RepeatMode.OFF -> "Off"
-                        RepeatMode.ALL -> "All"
-                        RepeatMode.ONE -> "One"
+                    id = "plex_login",
+                    label = "Plex Server Login",
+                    subtitle = if (plexConnected && (!plexState.isServerReachable || libraryState.isOffline)) {
+                        "Unreachable • Showing offline downloads only"
+                    } else null,
+                    trailingValue = if (plexConnected) {
+                        val srv = plexServerName.ifBlank { "Connected" }
+                        if (plexState.isServerReachable && !libraryState.isOffline) srv else "Offline"
+                    } else {
+                        "Sign in"
                     },
-                    showChevron = false,
-                    onSelect = onCycleRepeat
-                )
-            )
-            add(
-                IpodMenuEntry(
-                    id = "dark_mode_setting",
-                    label = "Dark Mode",
-                    trailingValue = when (darkThemeOverride) {
-                        false -> "Light"
-                        true -> "Dark"
-                        null -> "Device"
-                    },
-                    showChevron = false,
-                    onSelect = onCycleDarkMode
-                )
-            )
-            add(
-                IpodMenuEntry(
-                    id = "chassis_finish",
-                    label = "Chassis Color",
-                    swatchColor = chassisColor.toPalette().swatch,
-                    trailingValue = chassisColor.displayName,
                     showChevron = true,
-                    onSelect = { pushPage(IpodPage.ChassisColorPicker) }
+                    onSelect = onOpenPlexLogin
+                )
+            )
+            if (plexConnected) {
+                add(
+                    IpodMenuEntry(
+                        id = "plex_rescan",
+                        label = "Rescan Plex Library",
+                        showChevron = false,
+                        onSelect = onRescanPlexLibrary
+                    )
+                )
+            }
+            add(
+                IpodMenuEntry(
+                    id = "plex_quality",
+                    label = "Stream Quality",
+                    trailingValue = libraryState.settings.plexAudioQuality.displayName,
+                    showChevron = true,
+                    onSelect = { pushPage(IpodPage.PlexQualityPicker) }
+                )
+            )
+            add(
+                IpodMenuEntry(
+                    id = "plex_cache_limit",
+                    label = "Stream Cache Limit",
+                    subtitle = "Used: $cacheUsedStr (${plexState.streamCacheFileCount} files)",
+                    trailingValue = libraryState.settings.plexStreamCacheLimit.displayName,
+                    showChevron = true,
+                    onSelect = { pushPage(IpodPage.PlexCacheLimitPicker) }
+                )
+            )
+            add(
+                IpodMenuEntry(
+                    id = "plex_preload_setting",
+                    label = "Preload Next Songs",
+                    trailingValue = if (libraryState.settings.plexPreloadNextCount == 0) "Off" else "${libraryState.settings.plexPreloadNextCount}",
+                    showChevron = true,
+                    onSelect = { pushPage(IpodPage.PlexPreloadPicker) }
+                )
+            )
+            add(
+                IpodMenuEntry(
+                    id = "plex_clear_cache",
+                    label = "Clear Stream Cache",
+                    trailingValue = cacheUsedStr,
+                    showChevron = false,
+                    onSelect = onClearPlexStreamCache
+                )
+            )
+            val activeFolderLabel = com.example.plex.PlexDownloadManager.describeFolderUri(
+                libraryState.settings.plexOfflineFolderUri
+            )
+            add(
+                IpodMenuEntry(
+                    id = "plex_save_offline_locally",
+                    label = "Save Offline Locally",
+                    subtitle = if (libraryState.settings.plexSaveOfflineLocally) {
+                        "$activeFolderLabel (accessible to other apps)"
+                    } else {
+                        "App storage only"
+                    },
+                    trailingValue = if (libraryState.settings.plexSaveOfflineLocally) "Shared" else "App",
+                    showChevron = false,
+                    onSelect = { onTogglePlexSaveOfflineLocally(!libraryState.settings.plexSaveOfflineLocally) }
+                )
+            )
+            add(
+                IpodMenuEntry(
+                    id = "plex_pick_offline_folder",
+                    label = "Download Folder",
+                    subtitle = activeFolderLabel,
+                    trailingValue = if (libraryState.settings.plexOfflineFolderUri.isNullOrBlank()) "Choose" else "Change",
+                    showChevron = true,
+                    onSelect = onPickPlexOfflineFolder
+                )
+            )
+            if (!libraryState.settings.plexOfflineFolderUri.isNullOrBlank()) {
+                add(
+                    IpodMenuEntry(
+                        id = "plex_reset_offline_folder",
+                        label = "Reset Download Folder",
+                        subtitle = "Use default Music/Gonk Music",
+                        trailingValue = "Default",
+                        showChevron = false,
+                        onSelect = onResetPlexOfflineFolder
+                    )
+                )
+            }
+            if (plexConnected) {
+                val plexAlbumCount = libraryState.albums.count { album ->
+                    album.tracks.any { it.isPlexTrack }
+                }
+                add(
+                    IpodMenuEntry(
+                        id = "plex_batch_download_albums",
+                        label = "Batch Download Albums",
+                        subtitle = "Select albums & conversion format",
+                        trailingValue = if (plexAlbumCount > 0) "$plexAlbumCount" else "Open",
+                        showChevron = true,
+                        onSelect = onOpenBatchDownloadAlbums
+                    )
+                )
+            }
+            add(
+                IpodMenuEntry(
+                    id = "plex_offline_manager",
+                    label = "Offline Media Manager",
+                    subtitle = if (plexState.offlineItems.isNotEmpty()) {
+                        val aCount = plexState.offlineAlbums.size
+                        val sCount = plexState.offlineItems.size
+                        "$aCount ${if (aCount == 1) "album" else "albums"} • $sCount ${if (sCount == 1) "song" else "songs"}"
+                    } else {
+                        "Manage downloaded albums & songs"
+                    },
+                    trailingValue = "${plexState.offlineItems.size}",
+                    showChevron = true,
+                    onSelect = { pushPage(IpodPage.PlexOfflineManager) }
                 )
             )
         }
+        IpodPage.SettingsSubsonic -> buildList {
+            add(
+                IpodMenuEntry(
+                    id = "subsonic_toggle",
+                    label = "Subsonic Server",
+                    trailingValue = if (libraryState.settings.subsonicEnabled) "On" else "Off",
+                    showChevron = false,
+                    onSelect = { onToggleSubsonic(!libraryState.settings.subsonicEnabled) }
+                )
+            )
+            add(
+                IpodMenuEntry(
+                    id = "subsonic_login",
+                    label = "Server Login",
+                    trailingValue = if (subsonicState.session.isConnected) subsonicState.session.displayServerName else "Connect",
+                    showChevron = true,
+                    onSelect = onOpenSubsonicLogin
+                )
+            )
+            add(
+                IpodMenuEntry(
+                    id = "subsonic_quality",
+                    label = "Stream Quality",
+                    trailingValue = libraryState.settings.subsonicAudioQuality.displayName,
+                    showChevron = true,
+                    onSelect = { pushPage(IpodPage.SubsonicQualityPicker) }
+                )
+            )
+            if (subsonicState.session.isConnected) {
+                add(
+                    IpodMenuEntry(
+                        id = "subsonic_rescan",
+                        label = if (subsonicState.isSyncingLibrary) "Syncing Library…" else "Rescan Library",
+                        trailingValue = "${subsonicState.trackCount}",
+                        showChevron = false,
+                        onSelect = { if (!subsonicState.isSyncingLibrary) onRescanSubsonicLibrary() }
+                    )
+                )
+                add(
+                    IpodMenuEntry(
+                        id = "subsonic_disconnect",
+                        label = "Disconnect Server",
+                        showChevron = false,
+                        onSelect = onDisconnectSubsonic
+                    )
+                )
+            }
+        }
+        IpodPage.SettingsSpotify -> listOf(
+            IpodMenuEntry(
+                id = "spotify_toggle",
+                label = "Spotify",
+                trailingValue = if (libraryState.settings.spotifyEnabled) "On" else "Off",
+                showChevron = false,
+                onSelect = { onToggleSpotify(!libraryState.settings.spotifyEnabled) }
+            ),
+            IpodMenuEntry(
+                id = "spotify_quality",
+                label = "Spotify Quality",
+                trailingValue = libraryState.settings.spotifyAudioQuality.displayName,
+                showChevron = true,
+                onSelect = { pushPage(IpodPage.SpotifyQualityPicker) }
+            ),
+            IpodMenuEntry(
+                id = "spotify_setup",
+                label = "Spotify Setup",
+                trailingValue = if (spotifyConnected) "Connected" else "Connect",
+                showChevron = true,
+                onSelect = onOpenSpotifySetupGuide
+            )
+        )
         IpodPage.InterfacePicker -> AppInterfaceMode.entries.map { mode ->
             IpodMenuEntry(
                 id = "interface_${mode.name.lowercase()}",
@@ -983,6 +1462,125 @@ fun IpodModeScreen(
                 onSelect = { onSelectSpotifyAudioQuality(quality) }
             )
         }
+        IpodPage.PlexQualityPicker -> PlexAudioQuality.entries.map { quality ->
+            IpodMenuEntry(
+                id = "plex_quality_${quality.name.lowercase()}",
+                label = quality.displayName,
+                subtitle = quality.description,
+                trailingValue = if (quality == libraryState.settings.plexAudioQuality) "✓" else null,
+                showChevron = false,
+                onSelect = { onSelectPlexAudioQuality(quality) }
+            )
+        }
+        IpodPage.SubsonicQualityPicker -> SubsonicAudioQuality.entries.map { quality ->
+            IpodMenuEntry(
+                id = "subsonic_quality_${quality.name.lowercase()}",
+                label = quality.displayName,
+                subtitle = quality.description,
+                trailingValue = if (quality == libraryState.settings.subsonicAudioQuality) "✓" else null,
+                showChevron = false,
+                onSelect = { onSelectSubsonicAudioQuality(quality) }
+            )
+        }
+        IpodPage.PlexCacheLimitPicker -> PlexStreamCacheLimit.entries.map { limit ->
+            IpodMenuEntry(
+                id = "plex_cache_limit_${limit.name.lowercase()}",
+                label = limit.displayName,
+                trailingValue = if (limit == libraryState.settings.plexStreamCacheLimit) "✓" else null,
+                showChevron = false,
+                onSelect = { onSelectPlexStreamCacheLimit(limit) }
+            )
+        }
+        IpodPage.PlexPreloadPicker -> (0..3).map { count ->
+            IpodMenuEntry(
+                id = "plex_preload_$count",
+                label = when (count) {
+                    0 -> "Off"
+                    1 -> "Next 1 song"
+                    else -> "Next $count songs"
+                },
+                trailingValue = if (count == libraryState.settings.plexPreloadNextCount) "✓" else null,
+                showChevron = false,
+                onSelect = { onSelectPlexPreloadCount(count) }
+            )
+        }
+        IpodPage.PlexOfflineManager -> buildList {
+            val items = plexState.offlineItems
+            val albums = plexState.offlineAlbums
+            if (items.isNotEmpty()) {
+                val totalStr = Formatter.formatShortFileSize(context, items.sumOf { it.fileSizeBytes })
+                add(
+                    IpodMenuEntry(
+                        id = "plex_offline_delete_all",
+                        label = "Delete All Offline (${items.size})",
+                        subtitle = "${albums.size} ${if (albums.size == 1) "album" else "albums"} • Free $totalStr",
+                        trailingValue = "Clear",
+                        showChevron = false,
+                        onSelect = onClearAllPlexOfflineDownloads
+                    )
+                )
+            }
+            albums.forEach { album ->
+                val albumSizeStr = Formatter.formatShortFileSize(context, album.totalBytes)
+                add(
+                    IpodMenuEntry(
+                        id = "plex_offline_album_${album.albumKey}",
+                        label = album.albumName,
+                        subtitle = "${album.artistName} • ${album.trackCount} ${if (album.trackCount == 1) "song" else "songs"} • $albumSizeStr • ${album.storageBadge}",
+                        artworkUrl = album.artworkUrl,
+                        showArtwork = true,
+                        trailingValue = "Album",
+                        showChevron = true,
+                        onSelect = { pushPage(IpodPage.PlexOfflineAlbumDetail(album.albumKey, album.albumName)) }
+                    )
+                )
+            }
+            items.forEach { item ->
+                val sizeStr = Formatter.formatShortFileSize(context, item.fileSizeBytes)
+                add(
+                    IpodMenuEntry(
+                        id = "plex_offline_${item.fileId}",
+                        label = item.title,
+                        subtitle = "${item.artist} • $sizeStr • ${item.formatLabel} • ${item.storageBadge}",
+                        trailingValue = "Delete",
+                        showChevron = false,
+                        onSelect = { onRemoveOfflinePlexTrack(item.fileId) }
+                    )
+                )
+            }
+        }
+        is IpodPage.PlexOfflineAlbumDetail -> buildList {
+            val album = plexState.offlineAlbums.firstOrNull { it.albumKey == page.albumKey }
+            if (album != null) {
+                val albumSizeStr = Formatter.formatShortFileSize(context, album.totalBytes)
+                add(
+                    IpodMenuEntry(
+                        id = "plex_offline_delete_album_${album.albumKey}",
+                        label = "Delete Entire Album (${album.trackCount} ${if (album.trackCount == 1) "song" else "songs"})",
+                        subtitle = "${album.storageDetailLabel} • Free $albumSizeStr",
+                        trailingValue = "Delete",
+                        showChevron = false,
+                        onSelect = {
+                            onRemoveOfflinePlexAlbum(album.albumName, album.tracks.map { it.fileId })
+                            popPage()
+                        }
+                    )
+                )
+                album.tracks.forEach { item ->
+                    val sizeStr = Formatter.formatShortFileSize(context, item.fileSizeBytes)
+                    add(
+                        IpodMenuEntry(
+                            id = "plex_offline_album_track_${item.fileId}",
+                            label = item.title,
+                            subtitle = "${item.storageBadge} • $sizeStr • ${item.formatLabel}",
+                            trailingValue = "Delete",
+                            showChevron = false,
+                            onSelect = { onRemoveOfflinePlexTrack(item.fileId) }
+                        )
+                    )
+                }
+            }
+        }
         IpodPage.CoverFlow, IpodPage.NowPlaying -> emptyList()
     }
 
@@ -993,6 +1591,7 @@ fun IpodModeScreen(
         libraryState.artists,
         libraryState.genres,
         libraryState.hasLocalAudioPermission,
+        libraryState.isOffline,
         playbackState.currentTrack,
         playbackState.isPlaying,
         playbackState.shuffleEnabled,
@@ -1000,12 +1599,26 @@ fun IpodModeScreen(
         chassisColor,
         darkThemeOverride,
         libraryState.settings.interfaceMode,
+        libraryState.settings.albumSortOrder,
         libraryState.settings.localMusicEnabled,
         libraryState.settings.spotifyEnabled,
+        libraryState.settings.plexEnabled,
+        libraryState.settings.subsonicEnabled,
         libraryState.settings.gaplessPlaybackEnabled,
         libraryState.settings.spotifyAudioQuality,
+        libraryState.settings.plexAudioQuality,
+        libraryState.settings.subsonicAudioQuality,
+        libraryState.settings.plexStreamCacheLimit,
+        libraryState.settings.plexPreloadNextCount,
+        libraryState.settings.plexSaveOfflineLocally,
+        libraryState.settings.plexOfflineFolderUri,
         spotifyConnected,
+        plexState,
+        plexConnected,
+        plexServerName,
+        subsonicState,
         spotifyState,
+        spotifyArtistShowAllPopular,
         spotifySearchQuery
     ) {
         menuItemsForPage(currentPage)
@@ -1017,12 +1630,14 @@ fun IpodModeScreen(
     }
 
     fun titleForPage(page: IpodPage): String = when (page) {
-        IpodPage.Home -> "Kern Music"
+        IpodPage.Home -> "iPod"
         IpodPage.SpotifyHome -> "Spotify Home"
+        is IpodPage.SpotifyHomeSection -> page.title
         IpodPage.SpotifyPlaylists -> "Playlists"
         IpodPage.SpotifyPlaylistTracks -> spotifyState.selectedPlaylist?.name ?: "Playlist"
         IpodPage.SpotifySearch -> "Search Spotify"
         IpodPage.SpotifyArtist -> spotifyState.selectedArtist?.name ?: "Artist"
+        IpodPage.SpotifyArtistDiscography -> "Discography"
         IpodPage.SpotifyAlbum -> spotifyState.selectedAlbum?.name ?: "Album"
         IpodPage.CoverFlow -> "Cover Flow"
         IpodPage.Artists -> "Artists"
@@ -1033,11 +1648,23 @@ fun IpodModeScreen(
         IpodPage.Genres -> "Genres"
         IpodPage.Favorites -> "Favourites"
         is IpodPage.GenreTracks -> page.genreName
-        IpodPage.NowPlaying -> "Now Playing"
+        IpodPage.NowPlaying -> if (nowPlayingDisplayMode == 1) "Lyrics" else "Now Playing"
         IpodPage.Settings -> "Settings"
+        IpodPage.SettingsAppearance -> "Appearance"
+        IpodPage.SettingsPlayback -> "Playback"
+        IpodPage.SettingsLocalMusic -> "Local Music"
+        IpodPage.SettingsPlex -> "Plex"
+        IpodPage.SettingsSubsonic -> "Subsonic"
+        IpodPage.SettingsSpotify -> "Spotify"
         IpodPage.InterfacePicker -> "Interface"
         IpodPage.ChassisColorPicker -> "Chassis Color"
         IpodPage.SpotifyQualityPicker -> "Spotify Quality"
+        IpodPage.PlexQualityPicker -> "Plex Quality"
+        IpodPage.SubsonicQualityPicker -> "Subsonic Quality"
+        IpodPage.PlexCacheLimitPicker -> "Stream Cache Limit"
+        IpodPage.PlexPreloadPicker -> "Preload Next Songs"
+        IpodPage.PlexOfflineManager -> "Offline Media"
+        is IpodPage.PlexOfflineAlbumDetail -> page.albumName
     }
 
     val pageTitle = titleForPage(currentPage)
@@ -1074,7 +1701,7 @@ fun IpodModeScreen(
             when (currentPage) {
                 IpodPage.NowPlaying -> {
                     val activeTrack = playbackState.currentTrack
-                    if (nowPlayingFavoriteMode && activeTrack != null) {
+                    if (nowPlayingDisplayMode == 2 && activeTrack != null) {
                         if (delta > 0 && !activeTrack.isFavorite) {
                             onToggleFavorite(activeTrack)
                         } else if (delta < 0 && activeTrack.isFavorite) {
@@ -1114,12 +1741,8 @@ fun IpodModeScreen(
                 IpodPage.NowPlaying -> {
                     val activeTrack = playbackState.currentTrack
                     if (activeTrack != null) {
-                        if (!nowPlayingFavoriteMode) {
-                            nowPlayingFavoriteMode = true
-                        } else {
-                            onToggleFavorite(activeTrack)
-                            nowPlayingFavoriteMode = false
-                        }
+                        // Authentic iPod Classic center-click cycle: Artwork -> Lyrics -> Favourite -> Artwork
+                        nowPlayingDisplayMode = (nowPlayingDisplayMode + 1) % 3
                     }
                 }
                 IpodPage.CoverFlow -> {
@@ -1185,9 +1808,14 @@ fun IpodModeScreen(
                     val raw = if (page == currentPage) currentSelection else (lastSelectionByPage[page] ?: 0)
                     if (count <= 0) 0 else raw.coerceIn(0, count - 1)
                 },
+                listStateForPage = { page ->
+                    listStatesByPage.getOrPut(page) { LazyListState() }
+                },
                 coverFlowFlipped = coverFlowFlipped,
                 coverFlowTrackIndex = coverFlowTrackIndex,
-                nowPlayingFavoriteMode = nowPlayingFavoriteMode,
+                nowPlayingDisplayMode = nowPlayingDisplayMode,
+                lyricsState = lyricsState,
+                plexState = plexState,
                 libraryState = libraryState,
                 playbackState = playbackState,
                 imageLoader = imageLoader,
@@ -1217,9 +1845,14 @@ fun IpodModeScreen(
                 onToggleNowPlayingFavorite = {
                     playbackState.currentTrack?.let { track ->
                         onToggleFavorite(track)
-                        nowPlayingFavoriteMode = false
+                        nowPlayingDisplayMode = 0
                     }
                 },
+                onToggleNowPlayingLyrics = {
+                    nowPlayingDisplayMode = if (nowPlayingDisplayMode == 1) 0 else 1
+                },
+                onSeekTo = onSeekTo,
+                onRetryLyrics = onRetryLyrics,
                 modifier = lcdModifier
             )
         }
@@ -1298,9 +1931,12 @@ private fun IpodLcdBezel(
     onSpotifySearchQueryChange: (String) -> Unit,
     menuItemsForPage: (IpodPage) -> List<IpodMenuEntry>,
     selectedIndexForPage: (IpodPage, Int) -> Int,
+    listStateForPage: (IpodPage) -> LazyListState,
     coverFlowFlipped: Boolean,
     coverFlowTrackIndex: Int,
-    nowPlayingFavoriteMode: Boolean,
+    nowPlayingDisplayMode: Int,
+    lyricsState: LyricsUiState,
+    plexState: PlexUiState,
     libraryState: CadenceLibraryState,
     playbackState: PlaybackUiState,
     imageLoader: ImageLoader,
@@ -1310,6 +1946,9 @@ private fun IpodLcdBezel(
     onCoverFlowToggleFlip: () -> Unit,
     onCoverFlowPlayTrack: (com.example.data.repository.AlbumSummary, Int) -> Unit,
     onToggleNowPlayingFavorite: () -> Unit,
+    onToggleNowPlayingLyrics: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onRetryLyrics: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isSyncing = libraryState.syncStatus is SyncStatus.Syncing
@@ -1427,6 +2066,11 @@ private fun IpodLcdBezel(
                     .background(dividerColor)
             )
 
+            IpodPlexDownloadProgressStrip(
+                plexState = plexState,
+                isDarkMode = isDarkMode
+            )
+
             // Classic Apple iPod Horizontal Push / Pop Screen Transition
             AnimatedContent(
                 targetState = currentPage,
@@ -1470,10 +2114,14 @@ private fun IpodLcdBezel(
                     IpodPage.NowPlaying -> {
                         IpodNowPlayingLcdContent(
                             playbackState = playbackState,
+                            lyricsState = lyricsState,
                             isDarkMode = isDarkMode,
-                            isFavoriteMode = nowPlayingFavoriteMode,
+                            displayMode = nowPlayingDisplayMode,
                             imageLoader = imageLoader,
-                            onToggleFavorite = onToggleNowPlayingFavorite
+                            onToggleFavorite = onToggleNowPlayingFavorite,
+                            onToggleLyrics = onToggleNowPlayingLyrics,
+                            onSeekTo = onSeekTo,
+                            onRetryLyrics = onRetryLyrics
                         )
                     }
                     IpodPage.Home -> {
@@ -1488,6 +2136,7 @@ private fun IpodLcdBezel(
                             IpodMenuList(
                                 items = items,
                                 selectedIndex = selectedIdx,
+                                listState = listStateForPage(animatedPage),
                                 emptyMessage = "No items",
                                 isDarkMode = isDarkMode,
                                 imageLoader = imageLoader,
@@ -1608,6 +2257,7 @@ private fun IpodLcdBezel(
                             IpodMenuList(
                                 items = items,
                                 selectedIndex = selectedIdx,
+                                listState = listStateForPage(animatedPage),
                                 emptyMessage = emptySearchMsg,
                                 isDarkMode = isDarkMode,
                                 imageLoader = imageLoader,
@@ -1623,6 +2273,10 @@ private fun IpodLcdBezel(
                         val items = menuItemsForPage(animatedPage)
                         val selectedIdx = selectedIndexForPage(animatedPage, items.size)
                         val emptyMsg = when {
+                            animatedPage == IpodPage.PlexOfflineManager ->
+                                "No offline Plex songs downloaded.\nLong-press any Plex song or album to download."
+                            animatedPage is IpodPage.PlexOfflineAlbumDetail ->
+                                "All downloaded songs from this album have been removed."
                             animatedPage == IpodPage.SpotifyPlaylists ->
                                 "No saved Spotify playlists found."
                             animatedPage == IpodPage.SpotifyPlaylistTracks ||
@@ -1640,6 +2294,7 @@ private fun IpodLcdBezel(
                         IpodMenuList(
                             items = items,
                             selectedIndex = selectedIdx,
+                            listState = listStateForPage(animatedPage),
                             emptyMessage = emptyMsg,
                             isDarkMode = isDarkMode,
                             imageLoader = imageLoader,
@@ -1655,10 +2310,12 @@ private fun IpodLcdBezel(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IpodMenuList(
     items: List<IpodMenuEntry>,
     selectedIndex: Int,
+    listState: LazyListState,
     emptyMessage: String,
     isDarkMode: Boolean,
     imageLoader: ImageLoader,
@@ -1687,7 +2344,6 @@ private fun IpodMenuList(
         return
     }
 
-    val listState = rememberLazyListState()
     LaunchedEffect(selectedIndex, items.size) {
         if (selectedIndex in items.indices) {
             val layoutInfo = listState.layoutInfo
@@ -1733,7 +2389,10 @@ private fun IpodMenuList(
                     .let { base ->
                         if (isSelected) base.background(highlightGradient) else base
                     }
-                    .clickable { onTapItem(index) }
+                    .combinedClickable(
+                        onClick = { onTapItem(index) },
+                        onLongClick = entry.onLongSelect
+                    )
                     .padding(horizontal = 10.dp, vertical = 6.dp)
                     .testTag("ipod_menu_item_${entry.id}"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1851,53 +2510,118 @@ private fun IpodHomeRightPane(
 
     val activeTrack = playbackState.currentTrack
     if (activeTrack != null) {
-        BoxWithConstraints(
+        Box(
             modifier = modifier
-                .background(paneBrush)
-                .padding(10.dp),
-            contentAlignment = Alignment.Center
+                .background(Color.Black)
+                .clipToBounds()
+                .testTag("ipod_home_panning_art_pane")
         ) {
-            val artSize = minOf(maxWidth * 0.86f, (maxHeight - 52.dp).coerceAtLeast(64.dp), 184.dp)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
+            if (playbackState.isPlaying) {
+                // Authentic iPod Classic split-screen Ken Burns pan runs ONLY while actively playing
+                val panTransition = rememberInfiniteTransition(label = "ipod_classic_art_pan")
+                val panXFraction by panTransition.animateFloat(
+                    initialValue = -0.08f,
+                    targetValue = 0.08f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 16_000, easing = LinearEasing),
+                        repeatMode = AnimRepeatMode.Reverse
+                    ),
+                    label = "ipod_art_pan_x"
+                )
+                val panYFraction by panTransition.animateFloat(
+                    initialValue = -0.06f,
+                    targetValue = 0.06f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 20_000, easing = FastOutSlowInEasing),
+                        repeatMode = AnimRepeatMode.Reverse
+                    ),
+                    label = "ipod_art_pan_y"
+                )
+                val zoomScale by panTransition.animateFloat(
+                    initialValue = 1.20f,
+                    targetValue = 1.30f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 18_000, easing = FastOutSlowInEasing),
+                        repeatMode = AnimRepeatMode.Reverse
+                    ),
+                    label = "ipod_art_zoom"
+                )
+
+                Crossfade(
+                    targetState = activeTrack.artworkUrl to activeTrack.album,
+                    animationSpec = tween(durationMillis = 600),
+                    label = "ipod_home_art_crossfade",
+                    modifier = Modifier.fillMaxSize()
+                ) { (artUrl, albumLabel) ->
+                    CadenceArtwork(
+                        artworkUrl = artUrl,
+                        contentDescription = activeTrack.title,
+                        imageLoader = imageLoader,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = zoomScale
+                                scaleY = zoomScale
+                                translationX = size.width * panXFraction
+                                translationY = size.height * panYFraction
+                            },
+                        shape = RoundedCornerShape(0.dp),
+                        fallbackLabel = albumLabel
+                    )
+                }
+            } else {
+                // Static 0fps framed artwork when paused to save GPU & battery
                 CadenceArtwork(
                     artworkUrl = activeTrack.artworkUrl,
                     contentDescription = activeTrack.title,
                     imageLoader = imageLoader,
-                    modifier = Modifier
-                        .size(artSize)
-                        .shadow(4.dp, RoundedCornerShape(6.dp)),
-                    shape = RoundedCornerShape(6.dp),
-                    fallbackLabel = activeTrack.title
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(0.dp),
+                    fallbackLabel = activeTrack.album
                 )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = activeTrack.title,
-                    fontFamily = InstrumentSansFamily,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = paneTitleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = activeTrack.artist,
-                    fontFamily = InstrumentSansFamily,
-                    fontSize = 11.sp,
-                    color = paneSubColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
+            }
+
+            // Subtle classic iPod translucent bottom glass fade with track title & artist
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.55f),
+                                Color.Black.copy(alpha = 0.82f)
+                            )
+                        )
+                    )
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = activeTrack.title,
+                        fontFamily = InstrumentSansFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = activeTrack.artist,
+                        fontFamily = InstrumentSansFamily,
+                        fontSize = 10.sp,
+                        color = Color.White.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
         return
     }
 
-    // Idle state: random album art collage from the device
+    // Idle state: static 0fps album cover showcase (no continuous GPU transitions when nothing is playing)
     val artPool = remember(libraryState.albums) {
         val withArt = libraryState.albums.filter { !it.artworkUrl.isNullOrBlank() }
         withArt.ifEmpty { libraryState.albums }
@@ -1912,7 +2636,7 @@ private fun IpodHomeRightPane(
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                text = "Kern Music",
+                text = "Gonk Music",
                 fontFamily = InstrumentSansFamily,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
@@ -1921,7 +2645,7 @@ private fun IpodHomeRightPane(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "${libraryState.tracks.size} local tracks",
+                text = "${libraryState.tracks.size} songs",
                 fontFamily = InstrumentSansFamily,
                 fontSize = 11.sp,
                 color = paneSubColor,
@@ -1931,75 +2655,36 @@ private fun IpodHomeRightPane(
         return
     }
 
-    var shuffleTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(artPool.size) {
-        if (artPool.size > 1) {
-            while (true) {
-                delay(5_500L)
-                shuffleTick++
-            }
-        }
-    }
+    val idleAlbum = remember(artPool) { artPool.first() }
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
-            .background(if (isDarkMode) Color(0xFF0E1117) else Color(0xFFD5DCE6))
+            .background(Color.Black)
+            .clipToBounds()
             .testTag("ipod_home_collage_pane")
     ) {
-        val rows = if (maxHeight > maxWidth * 1.75f) 4 else 3
-        val cols = 2
-        val totalTiles = rows * cols
-        val collageTiles = remember(artPool, shuffleTick, totalTiles) {
-            val shuffled = artPool.shuffled()
-            List(totalTiles) { idx -> shuffled[idx % shuffled.size] }
-        }
-
-        Crossfade(
-            targetState = collageTiles,
-            animationSpec = tween(durationMillis = 700),
-            label = "ipod_collage_crossfade",
-            modifier = Modifier.fillMaxSize()
-        ) { tiles ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(1.5.dp),
-                verticalArrangement = Arrangement.spacedBy(1.5.dp)
-            ) {
-                for (row in 0 until rows) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(1.5.dp)
-                    ) {
-                        for (col in 0 until cols) {
-                            val album = tiles[row * cols + col]
-                            CadenceArtwork(
-                                artworkUrl = album.artworkUrl,
-                                contentDescription = album.name,
-                                imageLoader = imageLoader,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                                shape = RoundedCornerShape(0.dp),
-                                fallbackLabel = album.name
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        CadenceArtwork(
+            artworkUrl = idleAlbum.artworkUrl,
+            contentDescription = idleAlbum.name,
+            imageLoader = imageLoader,
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(0.dp),
+            fallbackLabel = idleAlbum.name
+        )
     }
 }
 
 @Composable
 private fun IpodNowPlayingLcdContent(
     playbackState: PlaybackUiState,
+    lyricsState: LyricsUiState,
     isDarkMode: Boolean,
-    isFavoriteMode: Boolean,
+    displayMode: Int,
     imageLoader: ImageLoader,
-    onToggleFavorite: () -> Unit
+    onToggleFavorite: () -> Unit,
+    onToggleLyrics: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onRetryLyrics: () -> Unit
 ) {
     val bgColor = if (isDarkMode) Color(0xFF11151C) else Color(0xFFFCFDFF)
     val primaryText = if (isDarkMode) Color(0xFFF2F5FA) else Color(0xFF12161D)
@@ -2044,6 +2729,8 @@ private fun IpodNowPlayingLcdContent(
     } else {
         "1 of 1"
     }
+    val showLyrics = displayMode == 1
+    val isFavoriteMode = displayMode == 2
 
     Column(
         modifier = Modifier
@@ -2052,7 +2739,7 @@ private fun IpodNowPlayingLcdContent(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Track counter + favourite indicator + audio format
+        // Track counter + favourite indicator + audio format / mode indicator
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -2078,123 +2765,161 @@ private fun IpodNowPlayingLcdContent(
                 }
             }
             Text(
-                text = track.audioSpecLabel,
+                text = when {
+                    showLyrics -> track.title
+                    isFavoriteMode -> "Rating"
+                    else -> track.audioSpecLabel
+                },
                 fontFamily = SplineSansMonoFamily,
                 fontSize = 10.sp,
-                color = accentColor
+                color = accentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 8.dp)
             )
         }
 
-        // Adaptive Now Playing stage: vertical showcase on taller portrait LCD, side-by-side on wide/compact LCD
-        BoxWithConstraints(
+        // Adaptive Now Playing stage: Lyrics view OR Artwork showcase (tap artwork to toggle lyrics)
+        Crossfade(
+            targetState = showLyrics,
+            animationSpec = tween(180),
+            label = "ipod_now_playing_stage_mode",
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(vertical = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val useStackedTallLayout = maxHeight >= 200.dp && maxWidth < maxHeight * 1.45f
-            if (useStackedTallLayout) {
-                val artSize = minOf(
-                    maxWidth * 0.72f,
-                    (maxHeight - 78.dp).coerceAtLeast(96.dp),
-                    216.dp
+                .padding(vertical = 6.dp)
+        ) { lyricsActive ->
+            if (lyricsActive) {
+                SyncedLyricsPane(
+                    lyricsState = lyricsState,
+                    positionMs = playbackState.positionMs,
+                    onSeekTo = onSeekTo,
+                    onRetry = onRetryLyrics,
+                    activeColor = accentColor,
+                    textColor = primaryText,
+                    mutedColor = mutedText,
+                    badgeContainerColor = trackBg,
+                    fontFamily = InstrumentSansFamily,
+                    activeFontSize = 15.sp,
+                    inactiveFontSize = 13.sp,
+                    centered = true,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("ipod_now_playing_lyrics_pane")
                 )
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    CadenceArtwork(
-                        artworkUrl = track.artworkUrl,
-                        contentDescription = "${track.album} cover",
-                        imageLoader = imageLoader,
-                        modifier = Modifier
-                            .size(artSize)
-                            .shadow(6.dp, RoundedCornerShape(8.dp)),
-                        shape = RoundedCornerShape(8.dp),
-                        fallbackLabel = track.album
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = track.title,
-                        fontFamily = InstrumentSansFamily,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = track.artist,
-                        fontFamily = InstrumentSansFamily,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = track.album,
-                        fontFamily = InstrumentSansFamily,
-                        fontSize = 12.sp,
-                        color = mutedText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                }
             } else {
-                val artSize = minOf(maxHeight * 0.90f, maxWidth * 0.44f).coerceAtLeast(72.dp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(onClick = onToggleLyrics)
+                        .testTag("ipod_now_playing_artwork_stage"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    CadenceArtwork(
-                        artworkUrl = track.artworkUrl,
-                        contentDescription = "${track.album} cover",
-                        imageLoader = imageLoader,
-                        modifier = Modifier
-                            .size(artSize)
-                            .shadow(4.dp, RoundedCornerShape(6.dp)),
-                        shape = RoundedCornerShape(6.dp),
-                        fallbackLabel = track.album
-                    )
+                    val useStackedTallLayout = maxHeight >= 200.dp && maxWidth < maxHeight * 1.45f
+                    if (useStackedTallLayout) {
+                        val artSize = minOf(
+                            maxWidth * 0.72f,
+                            (maxHeight - 78.dp).coerceAtLeast(96.dp),
+                            216.dp
+                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            CadenceArtwork(
+                                artworkUrl = track.artworkUrl,
+                                contentDescription = "${track.album} cover",
+                                imageLoader = imageLoader,
+                                modifier = Modifier
+                                    .size(artSize)
+                                    .shadow(6.dp, RoundedCornerShape(8.dp)),
+                                shape = RoundedCornerShape(8.dp),
+                                fallbackLabel = track.album
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = track.title,
+                                fontFamily = InstrumentSansFamily,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = track.artist,
+                                fontFamily = InstrumentSansFamily,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = secondaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = track.album,
+                                fontFamily = InstrumentSansFamily,
+                                fontSize = 12.sp,
+                                color = mutedText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        val artSize = minOf(maxHeight * 0.90f, maxWidth * 0.44f).coerceAtLeast(72.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CadenceArtwork(
+                                artworkUrl = track.artworkUrl,
+                                contentDescription = "${track.album} cover",
+                                imageLoader = imageLoader,
+                                modifier = Modifier
+                                    .size(artSize)
+                                    .shadow(4.dp, RoundedCornerShape(6.dp)),
+                                shape = RoundedCornerShape(6.dp),
+                                fallbackLabel = track.album
+                            )
 
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text(
-                            text = track.title,
-                            fontFamily = InstrumentSansFamily,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = primaryText,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = track.artist,
-                            fontFamily = InstrumentSansFamily,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = secondaryText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = track.album,
-                            fontFamily = InstrumentSansFamily,
-                            fontSize = 12.sp,
-                            color = mutedText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = track.title,
+                                    fontFamily = InstrumentSansFamily,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = primaryText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = track.artist,
+                                    fontFamily = InstrumentSansFamily,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = track.album,
+                                    fontFamily = InstrumentSansFamily,
+                                    fontSize = 12.sp,
+                                    color = mutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -2207,50 +2932,110 @@ private fun IpodNowPlayingLcdContent(
             label = "ipod_now_playing_bottom_mode"
         ) { showFavoriteOption ->
             if (showFavoriteOption) {
-                val actionLabel = if (track.isFavorite) "Unfavourite" else "Favourite"
-                val pillShape = RoundedCornerShape(8.dp)
-                val pillBrush = if (track.isFavorite) {
-                    Brush.verticalGradient(listOf(Color(0xFFE8566D), Color(0xFFBF2844)))
-                } else {
-                    Brush.verticalGradient(listOf(Color(0xFF53A3F5), Color(0xFF1F6FD6)))
-                }
-                Row(
+                val trackDivider = if (isDarkMode) Color(0xFF2B3442) else Color(0xFFD0D7E2)
+                val recessedBg = if (isDarkMode) Color(0xFF171D27) else Color(0xFFF0F3F8)
+                val activeSegmentBrush = Brush.verticalGradient(
+                    listOf(Color(0xFF64B0F9), Color(0xFF1B6AC9))
+                )
+                val inactiveDotColor = if (isDarkMode) Color(0xFF4A5669) else Color(0xFFB0BAC8)
+                val heartActiveColor = if (isDarkMode) Color(0xFF66B3FF) else Color(0xFF1B6AC9)
+
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(pillShape)
-                        .background(pillBrush)
-                        .border(1.dp, Color.White.copy(alpha = 0.45f), pillShape)
-                        .clickable(onClick = onToggleFavorite)
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
                         .testTag("ipod_now_playing_favorite_bar"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = actionLabel,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(trackDivider)
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Column(horizontalAlignment = Alignment.Start) {
-                        Text(
-                            text = actionLabel,
-                            fontFamily = InstrumentSansFamily,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "Click center to confirm • MENU to close",
-                            fontFamily = InstrumentSansFamily,
-                            fontSize = 10.sp,
-                            color = Color.White.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(onClick = onToggleFavorite)
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // Left classic iPod LCD rating pip + icon cluster
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            repeat(2) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(4.dp)
+                                        .clip(CircleShape)
+                                        .background(if (track.isFavorite) heartActiveColor else inactiveDotColor)
+                                )
+                            }
+                            Icon(
+                                imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = if (track.isFavorite) "Favourited" else "Not favourited",
+                                tint = if (track.isFavorite) heartActiveColor else mutedText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (track.isFavorite) "Favourited" else "Favourite",
+                                fontFamily = InstrumentSansFamily,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryText,
+                                maxLines = 1
+                            )
+                        }
+
+                        // Right authentic iPod Classic glossy aqua 2-state LCD toggle (Off | On)
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(recessedBg)
+                                .border(1.dp, trackBorder, RoundedCornerShape(4.dp))
+                                .padding(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(
+                                        if (!track.isFavorite) activeSegmentBrush
+                                        else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Off",
+                                    fontFamily = InstrumentSansFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (!track.isFavorite) Color.White else mutedText
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(
+                                        if (track.isFavorite) activeSegmentBrush
+                                        else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "On",
+                                    fontFamily = InstrumentSansFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (track.isFavorite) Color.White else mutedText
+                                )
+                            }
+                        }
                     }
                 }
             } else {

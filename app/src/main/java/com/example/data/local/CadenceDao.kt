@@ -8,13 +8,13 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CadenceDao {
-    @Query("SELECT * FROM tracks ORDER BY album COLLATE NOCASE ASC, COALESCE(trackNumber, 9999) ASC, title COLLATE NOCASE ASC")
+    @Query("SELECT * FROM tracks ORDER BY album COLLATE NOCASE ASC, COALESCE(discNumber, 1) ASC, COALESCE(trackNumber, 9999) ASC, title COLLATE NOCASE ASC")
     fun observeTracks(): Flow<List<TrackEntity>>
 
     @Query("SELECT * FROM tracks")
     suspend fun getTracksSnapshot(): List<TrackEntity>
 
-    @Query("SELECT * FROM tracks WHERE tagsEnriched = 0 OR metadataVersion < :targetVersion ORDER BY album COLLATE NOCASE ASC, COALESCE(trackNumber, 9999) ASC")
+    @Query("SELECT * FROM tracks WHERE tagsEnriched = 0 OR metadataVersion < :targetVersion ORDER BY album COLLATE NOCASE ASC, COALESCE(discNumber, 1) ASC, COALESCE(trackNumber, 9999) ASC")
     suspend fun getTracksNeedingMetadataSync(
         targetVersion: Int = TrackEntity.CURRENT_METADATA_VERSION
     ): List<TrackEntity>

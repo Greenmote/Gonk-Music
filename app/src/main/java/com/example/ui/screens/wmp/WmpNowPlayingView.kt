@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.QueueMusic
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -38,9 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -57,19 +57,24 @@ import coil.ImageLoader
 import com.example.R
 import com.example.data.local.TrackEntity
 import com.example.data.local.WmpVisualizerPreset
+import com.example.lyrics.LyricsUiState
 import com.example.playback.PlaybackUiState
 import com.example.ui.components.CadenceArtwork
+import com.example.ui.components.SyncedLyricsPane
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.OpenSansFamily
 
 /**
  * Windows Media Player 12 "Now Playing" Stage:
- * Dark tinted Frutiger Aero Glass backdrop with switchable Album Art Jewel-Case view,
- * animated Windows Media Player Bars & Aurora Ribbon Visualizer, and Play Queue list.
+ * Full-bleed dark tinted Frutiger Aero backdrop with switchable Album Art Jewel-Case view,
+ * animated Windows Media Player Visualizer, synced Lyrics, and Play Queue list.
+ * Playback progress bar, timestamps, shuffle, repeat, and transport controls live directly
+ * in the live-blurred bottom Aero Glass footer.
  */
 @Composable
 internal fun WmpNowPlayingView(
     playbackState: PlaybackUiState,
+    lyricsState: LyricsUiState = LyricsUiState(),
     palette: WmpAeroPalette,
     selectedVisualizer: WmpVisualizerPreset,
     imageLoader: ImageLoader,
@@ -80,9 +85,11 @@ internal fun WmpNowPlayingView(
     onToggleFavorite: (TrackEntity) -> Unit,
     onJumpToQueueIndex: (Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
+    onSeekTo: (Long) -> Unit = {},
+    onRetryLyrics: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    // 0 = Album Art, 1 = Classic WMP Visualizer, 2 = Play Queue
+    // 0 = Album Art, 1 = Classic WMP Visualizer, 2 = Synced Lyrics, 3 = Play Queue
     var activeTab by remember { mutableIntStateOf(0) }
     val track = playbackState.currentTrack
 
@@ -98,7 +105,6 @@ internal fun WmpNowPlayingView(
             )
             .testTag("wmp_now_playing_stage")
     ) {
-        // Luminous ambient Aero glow behind Now Playing stage (extends behind both glass bars!)
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
@@ -116,7 +122,7 @@ internal fun WmpNowPlayingView(
                 .fillMaxSize()
                 .padding(top = topChromePadding)
         ) {
-            // Translucent WMP Now Playing mode strip: Split-tone Aero Glass tabs + Favorite
+            // Mode strip: Art / Visualizer / Lyrics / List + Favorite
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -125,37 +131,58 @@ internal fun WmpNowPlayingView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    WmpAeroGlossyButton(
-                        label = "Art",
-                        leadingIcon = Icons.Outlined.Album,
-                        selected = activeTab == 0,
-                        palette = palette,
-                        onClick = { activeTab = 0 },
-                        minHeight = 48.dp,
-                        onGlassChrome = true,
-                        modifier = Modifier.testTag("wmp_np_tab_art")
-                    )
-                    WmpAeroGlossyButton(
-                        label = "Visualizer",
-                        leadingIcon = Icons.Outlined.GraphicEq,
-                        selected = activeTab == 1,
-                        palette = palette,
-                        onClick = { activeTab = 1 },
-                        minHeight = 48.dp,
-                        onGlassChrome = true,
-                        modifier = Modifier.testTag("wmp_np_tab_visualizer")
-                    )
-                    WmpAeroGlossyButton(
-                        label = "List (${playbackState.queue.size})",
-                        leadingIcon = Icons.Outlined.QueueMusic,
-                        selected = activeTab == 2,
-                        palette = palette,
-                        onClick = { activeTab = 2 },
-                        minHeight = 48.dp,
-                        onGlassChrome = true,
-                        modifier = Modifier.testTag("wmp_np_tab_queue")
-                    )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    item(key = "tab_art") {
+                        WmpAeroGlossyButton(
+                            label = "Art",
+                            leadingIcon = Icons.Outlined.Album,
+                            selected = activeTab == 0,
+                            palette = palette,
+                            onClick = { activeTab = 0 },
+                            minHeight = 48.dp,
+                            onGlassChrome = true,
+                            modifier = Modifier.testTag("wmp_np_tab_art")
+                        )
+                    }
+                    item(key = "tab_vis") {
+                        WmpAeroGlossyButton(
+                            label = "Visualizer",
+                            leadingIcon = Icons.Outlined.GraphicEq,
+                            selected = activeTab == 1,
+                            palette = palette,
+                            onClick = { activeTab = 1 },
+                            minHeight = 48.dp,
+                            onGlassChrome = true,
+                            modifier = Modifier.testTag("wmp_np_tab_visualizer")
+                        )
+                    }
+                    item(key = "tab_lyrics") {
+                        WmpAeroGlossyButton(
+                            label = "Lyrics",
+                            leadingIcon = Icons.Rounded.Lyrics,
+                            selected = activeTab == 2,
+                            palette = palette,
+                            onClick = { activeTab = 2 },
+                            minHeight = 48.dp,
+                            onGlassChrome = true,
+                            modifier = Modifier.testTag("wmp_np_tab_lyrics")
+                        )
+                    }
+                    item(key = "tab_queue") {
+                        WmpAeroGlossyButton(
+                            label = "List (${playbackState.queue.size})",
+                            leadingIcon = Icons.Outlined.QueueMusic,
+                            selected = activeTab == 3,
+                            palette = palette,
+                            onClick = { activeTab = 3 },
+                            minHeight = 48.dp,
+                            onGlassChrome = true,
+                            modifier = Modifier.testTag("wmp_np_tab_queue")
+                        )
+                    }
                 }
 
                 if (track != null) {
@@ -206,20 +233,19 @@ internal fun WmpNowPlayingView(
 
             when (activeTab) {
                 0 -> {
-                    // Glossy Jewel-Case Album Art Showcase
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .padding(
-                                start = 14.dp,
-                                end = 14.dp,
+                                start = 16.dp,
+                                end = 16.dp,
                                 top = 8.dp,
                                 bottom = bottomChromePadding + 10.dp
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        val artSize = minOf(maxWidth * 0.94f, (maxHeight - 88.dp).coerceAtLeast(200.dp), 380.dp)
+                        val artSize = minOf(maxWidth * 0.92f, (maxHeight - 86.dp).coerceAtLeast(180.dp), 380.dp)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
@@ -237,27 +263,28 @@ internal fun WmpNowPlayingView(
                                     imageLoader = imageLoader,
                                     modifier = Modifier.fillMaxSize(),
                                     shape = RoundedCornerShape(6.dp),
-                                    fallbackLabel = track.album
+                                    fallbackLabel = track.album,
+                                    decodeSizePx = 0
                                 )
                             }
 
-                            Spacer(Modifier.height(18.dp))
+                            Spacer(Modifier.height(14.dp))
 
                             Text(
                                 text = track.title,
                                 fontFamily = OpenSansFamily,
-                                fontSize = 20.sp,
+                                fontSize = 19.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(Modifier.height(3.dp))
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = track.artist,
                                 fontFamily = OpenSansFamily,
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = palette.glow,
                                 maxLines = 1,
@@ -270,7 +297,7 @@ internal fun WmpNowPlayingView(
                                 text = "${track.album} • ${track.audioSpecLabel}",
                                 fontFamily = OpenSansFamily,
                                 fontSize = 12.sp,
-                                color = Color.White.copy(alpha = 0.70f),
+                                color = Color.White.copy(alpha = 0.72f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
@@ -280,7 +307,6 @@ internal fun WmpNowPlayingView(
                 }
 
                 1 -> {
-                    // Authentic real-audio-reactive Windows Media Player Visualizers!
                     WmpAeroVisualizerPane(
                         track = track,
                         isPlaying = playbackState.isPlaying,
@@ -295,10 +321,33 @@ internal fun WmpNowPlayingView(
                 }
 
                 2 -> {
-                    // WMP Play Queue List scrolling behind the bottom live-blurred transport dock
+                    SyncedLyricsPane(
+                        lyricsState = lyricsState,
+                        positionMs = playbackState.positionMs,
+                        onSeekTo = onSeekTo,
+                        onRetry = onRetryLyrics,
+                        activeColor = palette.glow,
+                        textColor = Color.White,
+                        mutedColor = Color.White.copy(alpha = 0.65f),
+                        badgeContainerColor = Color.White.copy(alpha = 0.14f),
+                        fontFamily = OpenSansFamily,
+                        centered = true,
+                        contentPadding = PaddingValues(
+                            start = 18.dp,
+                            end = 18.dp,
+                            top = 12.dp,
+                            bottom = bottomChromePadding + 20.dp
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
+
+                3 -> {
                     LazyColumn(
                         contentPadding = PaddingValues(
-                            top = 12.dp,
+                            top = 10.dp,
                             bottom = bottomChromePadding + 14.dp,
                             start = 12.dp,
                             end = 12.dp

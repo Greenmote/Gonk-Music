@@ -1,6 +1,8 @@
 package com.example.ui.screens.wmp
 
 import android.os.Build
+import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -27,13 +29,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +52,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,21 +60,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.AlbumSortOrder
 import com.example.data.local.AppInterfaceMode
+import com.example.data.local.DefaultLibraryTab
+import com.example.data.local.PlexAudioQuality
+import com.example.data.local.PlexStreamCacheLimit
+import com.example.data.local.SettingsCategory
 import com.example.data.local.SpotifyAudioQuality
 import com.example.data.local.WmpAeroColor
 import com.example.data.repository.RepeatMode
 import com.example.data.repository.ScanMode
 import com.example.data.repository.SyncStatus
 import com.example.playback.PlaybackUiState
+import com.example.plex.PlexUiState
+import com.example.subsonic.SubsonicAudioQuality
+import com.example.subsonic.SubsonicUiState
 import com.example.ui.CadenceLibraryState
+import com.example.ui.components.WmpPlexDownloadProgressStrip
 import com.example.ui.theme.OpenSansFamily
 
 /**
- * Authentic Windows 7 Control Panel / "Window Color and Appearance" Settings screen:
- * Crisp pure white `#FFFFFF` Control Panel canvas with `#003399` cobalt headings,
- * hairline `#D9E3EE` rules, glossy Windows 7 Aero radio buttons, exact `aero.msstyles`
- * PushButtons, and beveled glass Window Color swatches.
+ * Categorized Windows 7 Control Panel Settings screen:
+ * Top-level Control Panel categories (Appearance, Playback, Local Music, Plex, Subsonic, Spotify)
+ * opening dedicated category pages with full Plex stream cache, queue preloading,
+ * and Offline Media Manager controls.
  */
 @Composable
 internal fun WmpSettingsView(
@@ -77,11 +96,37 @@ internal fun WmpSettingsView(
     onSelectInterfaceMode: (AppInterfaceMode) -> Unit,
     onSelectAeroColor: (WmpAeroColor) -> Unit,
     spotifyConnected: Boolean = false,
+    plexState: PlexUiState = PlexUiState(),
+    plexConnected: Boolean = false,
+    plexServerName: String = "",
+    plexSyncing: Boolean = false,
+    subsonicState: SubsonicUiState = SubsonicUiState(),
     onToggleLocalMusic: (Boolean) -> Unit = {},
     onToggleSpotify: (Boolean) -> Unit = {},
+    onTogglePlex: (Boolean) -> Unit = {},
+    onToggleSubsonic: (Boolean) -> Unit = {},
     onToggleGaplessPlayback: (Boolean) -> Unit = {},
     onSelectSpotifyAudioQuality: (SpotifyAudioQuality) -> Unit = {},
+    onSelectPlexAudioQuality: (PlexAudioQuality) -> Unit = {},
+    onSelectSubsonicAudioQuality: (SubsonicAudioQuality) -> Unit = {},
+    onSelectPlexStreamCacheLimit: (PlexStreamCacheLimit) -> Unit = {},
+    onSelectPlexPreloadCount: (Int) -> Unit = {},
+    onClearPlexStreamCache: () -> Unit = {},
+    onTogglePlexSaveOfflineLocally: (Boolean) -> Unit = {},
+    onPickPlexOfflineFolder: () -> Unit = {},
+    onResetPlexOfflineFolder: () -> Unit = {},
+    onRemoveOfflinePlexTrack: (String) -> Unit = {},
+    onRemoveOfflinePlexAlbum: (String, List<String>) -> Unit = { _, _ -> },
+    onClearAllPlexOfflineDownloads: () -> Unit = {},
+    onOpenBatchDownloadAlbums: () -> Unit = {},
     onOpenSpotifySetupGuide: () -> Unit = {},
+    onOpenPlexLogin: () -> Unit = {},
+    onRescanPlexLibrary: () -> Unit = {},
+    onOpenSubsonicLogin: () -> Unit = {},
+    onRescanSubsonicLibrary: () -> Unit = {},
+    onDisconnectSubsonic: () -> Unit = {},
+    onSelectAlbumSortOrder: (AlbumSortOrder) -> Unit = {},
+    onSelectDefaultLibraryTab: (DefaultLibraryTab) -> Unit = {},
     onSelectScanMode: (ScanMode) -> Unit,
     onRescanLocalLibrary: () -> Unit,
     onPickLocalFolder: () -> Unit,
@@ -90,8 +135,16 @@ internal fun WmpSettingsView(
     onCycleRepeat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val scrollState = rememberScrollState()
+    val context = LocalContext.current
+    var selectedCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedCategory = selectedCategoryName?.let { name ->
+        SettingsCategory.entries.firstOrNull { it.name == name }
+    }
     val settings = libraryState.settings
+
+    BackHandler(enabled = selectedCategory != null) {
+        selectedCategoryName = null
+    }
 
     Box(
         modifier = modifier
@@ -111,252 +164,856 @@ internal fun WmpSettingsView(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 620.dp)
-                .verticalScroll(scrollState)
+                .verticalScroll(rememberScrollState())
                 .padding(
                     start = 18.dp,
                     end = 18.dp,
-                    top = topChromePadding + 16.dp,
+                    top = topChromePadding + 14.dp,
                     bottom = bottomChromePadding + 18.dp
                 ),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Section 1: Windows 7 Window Color and Appearance (14 Official Aero Glass Swatches)
-            WmpControlPanelSection(
-                title = "Change the color of your window borders",
-                subtitle = "Current color: ${selectedAeroColor.displayName}"
-            ) {
-                val rows = WmpAeroColor.entries.chunked(4)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    rows.forEach { rowColors ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            rowColors.forEach { colorOption ->
-                                val isSelected = colorOption == selectedAeroColor
-                                WmpWin7GlassSwatch(
-                                    colorOption = colorOption,
-                                    isSelected = isSelected,
-                                    onClick = { onSelectAeroColor(colorOption) },
-                                    modifier = Modifier.weight(1f)
-                                )
+            if (selectedCategory == null) {
+                WmpControlPanelSection(
+                    title = "Control Panel",
+                    subtitle = "Choose a category to customize Gonk Music"
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SettingsCategory.entries.forEach { category ->
+                            val statusText = when (category) {
+                                SettingsCategory.APPEARANCE -> "${settings.interfaceMode.displayName} • ${selectedAeroColor.displayName}"
+                                SettingsCategory.PLAYBACK -> "Gapless ${if (settings.gaplessPlaybackEnabled) "On" else "Off"} • Preload ${settings.plexPreloadNextCount}"
+                                SettingsCategory.LOCAL_MUSIC -> "${if (settings.localMusicEnabled) "On" else "Off"} • ${libraryState.tracks.size} songs"
+                                SettingsCategory.PLEX -> if (plexConnected) {
+                                    "${plexServerName.ifBlank { "Connected" }} • ${plexState.offlineItems.size} offline"
+                                } else {
+                                    if (settings.plexEnabled) "Not signed in" else "Off"
+                                }
+                                SettingsCategory.SUBSONIC -> if (subsonicState.session.isConnected) {
+                                    "${subsonicState.session.displayServerName} • ${subsonicState.trackCount} songs"
+                                } else {
+                                    if (settings.subsonicEnabled) "Not connected" else "Off"
+                                }
+                                SettingsCategory.SPOTIFY -> if (spotifyConnected) "Connected" else if (settings.spotifyEnabled) "Not connected" else "Off"
                             }
-                            repeat(4 - rowColors.size) {
-                                Spacer(modifier = Modifier.weight(1f))
+
+                            WmpWin7ExplorerItemSurface(
+                                selected = false,
+                                onClick = { selectedCategoryName = category.name },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("wmp_settings_cat_${category.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 58.dp)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = category.title,
+                                            fontFamily = OpenSansFamily,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Win7Tokens.ControlPanelHeading
+                                        )
+                                        Text(
+                                            text = category.subtitle,
+                                            fontFamily = OpenSansFamily,
+                                            fontSize = 12.sp,
+                                            color = Win7Tokens.TextSecondary
+                                        )
+                                        Text(
+                                            text = statusText,
+                                            fontFamily = OpenSansFamily,
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF0066CC)
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = Win7Tokens.TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
+                            HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
                         }
                     }
                 }
-            }
+            } else {
+                // In-page Control Panel back button to categories
+                WmpAeroGlossyButton(
+                    label = "All Settings Categories",
+                    leadingIcon = Icons.AutoMirrored.Filled.ArrowBack,
+                    selected = false,
+                    palette = palette,
+                    onClick = { selectedCategoryName = null },
+                    modifier = Modifier.testTag("wmp_settings_back_to_categories")
+                )
 
-            HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
-
-            // Section 2: Unified Interface Picker (Modern App / iPod / Zune / Windows Media Player)
-            WmpControlPanelSection(
-                title = "Interface",
-                subtitle = "Switch between Modern App, iPod, Zune, or Windows Media Player"
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    AppInterfaceMode.entries.forEach { mode ->
-                        val isSelected = settings.interfaceMode == mode
-                        WmpWin7ExplorerItemSurface(
-                            selected = isSelected,
-                            onClick = { onSelectInterfaceMode(mode) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("wmp_interface_option_${mode.name.lowercase()}")
+                when (selectedCategory) {
+                    SettingsCategory.APPEARANCE -> {
+                        WmpControlPanelSection(
+                            title = "Window Color and Appearance",
+                            subtitle = "Current color: ${selectedAeroColor.displayName}"
                         ) {
-                            Row(
+                            val rows = WmpAeroColor.entries.chunked(4)
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                rows.forEach { rowColors ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        rowColors.forEach { colorOption ->
+                                            WmpWin7GlassSwatch(
+                                                colorOption = colorOption,
+                                                isSelected = colorOption == selectedAeroColor,
+                                                onClick = { onSelectAeroColor(colorOption) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        repeat(4 - rowColors.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
+
+                        WmpControlPanelSection(
+                            title = "Interface",
+                            subtitle = "Switch between Android, iPod, Zune, or Windows Media Player"
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                AppInterfaceMode.entries.forEach { mode ->
+                                    val isSelected = settings.interfaceMode == mode
+                                    WmpWin7ExplorerItemSurface(
+                                        selected = isSelected,
+                                        onClick = { onSelectInterfaceMode(mode) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wmp_interface_option_${mode.name.lowercase()}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 52.dp)
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            WmpWin7RadioButton(selected = isSelected)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = mode.displayName,
+                                                    fontFamily = OpenSansFamily,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = Win7Tokens.TextBody
+                                                )
+                                                Text(
+                                                    text = mode.subtitle,
+                                                    fontFamily = OpenSansFamily,
+                                                    fontSize = 12.sp,
+                                                    color = Win7Tokens.TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
+
+                        WmpControlPanelSection(
+                            title = "Album Sorting",
+                            subtitle = "Order albums alphabetically or by artist & release date"
+                        ) {
+                            WmpAeroGlossyButton(
+                                label = "Sort albums: ${settings.albumSortOrder.displayName}",
+                                selected = false,
+                                palette = palette,
+                                onClick = { onSelectAlbumSortOrder(settings.albumSortOrder.toggle()) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                WmpWin7RadioButton(selected = isSelected)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = mode.displayName,
-                                        fontFamily = OpenSansFamily,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = Win7Tokens.TextBody
+                                    .testTag("wmp_settings_album_sort")
+                            )
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
+
+                        WmpControlPanelSection(
+                            title = "Default Tab",
+                            subtitle = "Choose which library tab opens first"
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                DefaultLibraryTab.entries.forEach { tab ->
+                                    val isSelected = settings.defaultLibraryTab == tab
+                                    WmpWin7ExplorerItemSurface(
+                                        selected = isSelected,
+                                        onClick = { onSelectDefaultLibraryTab(tab) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wmp_default_tab_${tab.name.lowercase()}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            WmpWin7RadioButton(selected = isSelected)
+                                            Text(
+                                                text = tab.displayName,
+                                                fontFamily = OpenSansFamily,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = Win7Tokens.TextBody
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsCategory.PLAYBACK -> {
+                        WmpControlPanelSection(
+                            title = "Playback Options",
+                            subtitle = "Gapless playback, shuffle, repeat, and queue preloading"
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                WmpAeroGlossyButton(
+                                    label = "Gapless playback: ${if (settings.gaplessPlaybackEnabled) "On" else "Off"}",
+                                    selected = settings.gaplessPlaybackEnabled,
+                                    palette = palette,
+                                    onClick = { onToggleGaplessPlayback(!settings.gaplessPlaybackEnabled) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_gapless")
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    WmpAeroGlossyButton(
+                                        label = "Shuffle: ${if (playbackState.shuffleEnabled) "On" else "Off"}",
+                                        selected = playbackState.shuffleEnabled,
+                                        palette = palette,
+                                        onClick = onToggleShuffle,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("wmp_settings_shuffle")
                                     )
-                                    Text(
-                                        text = mode.subtitle,
-                                        fontFamily = OpenSansFamily,
-                                        fontSize = 12.sp,
-                                        color = Win7Tokens.TextSecondary
+                                    WmpAeroGlossyButton(
+                                        label = "Repeat: ${when (playbackState.repeatMode) {
+                                            RepeatMode.OFF -> "Off"
+                                            RepeatMode.ALL -> "All"
+                                            RepeatMode.ONE -> "One"
+                                        }}",
+                                        selected = playbackState.repeatMode != RepeatMode.OFF,
+                                        palette = palette,
+                                        onClick = onCycleRepeat,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("wmp_settings_repeat")
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
+
+                        WmpControlPanelSection(
+                            title = "Queue Preloading",
+                            subtitle = "Preload upcoming Plex tracks in the queue into cache"
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                (0..3).forEach { count ->
+                                    WmpAeroGlossyButton(
+                                        label = if (count == 0) "Off" else "$count",
+                                        selected = settings.plexPreloadNextCount == count,
+                                        palette = palette,
+                                        onClick = { onSelectPlexPreloadCount(count) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("wmp_settings_preload_$count")
                                     )
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
-
-            // Section 3: Local Library Management
-            WmpControlPanelSection(
-                title = "Music Library",
-                subtitle = when (val status = libraryState.syncStatus) {
-                    is SyncStatus.Syncing -> status.label
-                    is SyncStatus.Error -> status.message
-                    SyncStatus.Idle -> "${libraryState.tracks.size} songs • ${libraryState.albums.size} albums • ${libraryState.artists.size} artists"
-                }
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        WmpAeroGlossyButton(
-                            label = "Local Music: ${if (settings.localMusicEnabled) "On" else "Off"}",
-                            selected = settings.localMusicEnabled,
-                            palette = palette,
-                            onClick = { onToggleLocalMusic(!settings.localMusicEnabled) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("wmp_settings_local_music")
-                        )
-                        WmpAeroGlossyButton(
-                            label = "Spotify: ${if (settings.spotifyEnabled) "On" else "Off"}",
-                            selected = settings.spotifyEnabled,
-                            palette = palette,
-                            onClick = { onToggleSpotify(!settings.spotifyEnabled) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("wmp_settings_spotify")
-                        )
-                    }
-
-                    WmpAeroGlossyButton(
-                        label = "Spotify quality: ${settings.spotifyAudioQuality.displayName} (${settings.spotifyAudioQuality.bitrateLabel})",
-                        selected = false,
-                        palette = palette,
-                        onClick = { onSelectSpotifyAudioQuality(settings.spotifyAudioQuality.next()) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("wmp_settings_spotify_quality")
-                    )
-
-                    Text(
-                        text = "In-app Spotify playback uses the Web Playback SDK (up to 256 kbps AAC on Premium).",
-                        fontFamily = OpenSansFamily,
-                        fontSize = 11.sp,
-                        color = Win7Tokens.TextSecondary
-                    )
-
-                    WmpAeroGlossyButton(
-                        label = if (spotifyConnected) "Spotify Setup Guide (Connected)" else "Connect Spotify / Setup Guide",
-                        selected = false,
-                        palette = palette,
-                        onClick = onOpenSpotifySetupGuide,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("wmp_settings_spotify_setup")
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        WmpAeroGlossyButton(
-                            label = "Rescan library",
-                            selected = true,
-                            palette = palette,
-                            onClick = onRescanLocalLibrary,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("wmp_settings_rescan")
-                        )
-                        WmpAeroGlossyButton(
-                            label = "Add folder",
-                            selected = false,
-                            palette = palette,
-                            onClick = onPickLocalFolder,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("wmp_settings_add_folder")
-                        )
-                    }
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !libraryState.hasLocalAudioPermission) {
-                        WmpAeroGlossyButton(
-                            label = "Allow device audio access",
-                            selected = true,
-                            palette = palette,
-                            onClick = onRequestLocalAudioPermission,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("wmp_settings_allow_audio")
-                        )
-                    }
-
-                    WmpAeroGlossyButton(
-                        label = "Scan scope: ${if (settings.scanMode == ScanMode.FULL_SCAN) "All local audio" else "Selected folders"}",
-                        selected = false,
-                        palette = palette,
-                        onClick = {
-                            val next = if (settings.scanMode == ScanMode.FULL_SCAN) {
-                                ScanMode.SELECTED_FOLDERS
-                            } else {
-                                ScanMode.FULL_SCAN
+                    SettingsCategory.LOCAL_MUSIC -> {
+                        WmpControlPanelSection(
+                            title = "Local Music Library",
+                            subtitle = when (val status = libraryState.syncStatus) {
+                                is SyncStatus.Syncing -> status.label
+                                is SyncStatus.Error -> status.message
+                                SyncStatus.Idle -> "${libraryState.tracks.size} songs • ${libraryState.albums.size} albums • ${libraryState.artists.size} artists"
                             }
-                            onSelectScanMode(next)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("wmp_settings_scan_mode")
-                    )
-                }
-            }
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                WmpAeroGlossyButton(
+                                    label = "Local Music: ${if (settings.localMusicEnabled) "On" else "Off"}",
+                                    selected = settings.localMusicEnabled,
+                                    palette = palette,
+                                    onClick = { onToggleLocalMusic(!settings.localMusicEnabled) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_local_music")
+                                )
 
-            HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    WmpAeroGlossyButton(
+                                        label = "Rescan library",
+                                        selected = true,
+                                        palette = palette,
+                                        onClick = onRescanLocalLibrary,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("wmp_settings_rescan")
+                                    )
+                                    WmpAeroGlossyButton(
+                                        label = "Add folder",
+                                        selected = false,
+                                        palette = palette,
+                                        onClick = onPickLocalFolder,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("wmp_settings_add_folder")
+                                    )
+                                }
 
-            // Section 4: Playback Options
-            WmpControlPanelSection(
-                title = "Playback Options",
-                subtitle = "Configure Windows Media Player gapless playback, shuffle, and repeat"
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    WmpAeroGlossyButton(
-                        label = "Gapless playback: ${if (settings.gaplessPlaybackEnabled) "On" else "Off"}",
-                        selected = settings.gaplessPlaybackEnabled,
-                        palette = palette,
-                        onClick = { onToggleGaplessPlayback(!settings.gaplessPlaybackEnabled) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("wmp_settings_gapless")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        WmpAeroGlossyButton(
-                            label = "Shuffle: ${if (playbackState.shuffleEnabled) "On" else "Off"}",
-                            selected = playbackState.shuffleEnabled,
-                            palette = palette,
-                            onClick = onToggleShuffle,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("wmp_settings_shuffle")
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !libraryState.hasLocalAudioPermission) {
+                                    WmpAeroGlossyButton(
+                                        label = "Allow device audio access",
+                                        selected = true,
+                                        palette = palette,
+                                        onClick = onRequestLocalAudioPermission,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wmp_settings_allow_audio")
+                                    )
+                                }
+
+                                WmpAeroGlossyButton(
+                                    label = "Scan scope: ${if (settings.scanMode == ScanMode.FULL_SCAN) "All local audio" else "Selected folders"}",
+                                    selected = false,
+                                    palette = palette,
+                                    onClick = {
+                                        val next = if (settings.scanMode == ScanMode.FULL_SCAN) {
+                                            ScanMode.SELECTED_FOLDERS
+                                        } else {
+                                            ScanMode.FULL_SCAN
+                                        }
+                                        onSelectScanMode(next)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_scan_mode")
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsCategory.PLEX -> {
+                        WmpPlexDownloadProgressStrip(
+                            plexState = plexState,
+                            modifier = Modifier.clip(RoundedCornerShape(4.dp))
                         )
-                        WmpAeroGlossyButton(
-                            label = "Repeat: ${when (playbackState.repeatMode) {
-                                RepeatMode.OFF -> "Off"
-                                RepeatMode.ALL -> "All"
-                                RepeatMode.ONE -> "One"
-                            }}",
-                            selected = playbackState.repeatMode != RepeatMode.OFF,
-                            palette = palette,
-                            onClick = onCycleRepeat,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("wmp_settings_repeat")
-                        )
+                        WmpControlPanelSection(
+                            title = "Plex Server & Streaming",
+                            subtitle = if (plexConnected) {
+                                val srvName = plexServerName.ifBlank { "Plex Server" }
+                                if (plexState.isServerReachable && !libraryState.isOffline) {
+                                    "Connected to $srvName"
+                                } else {
+                                    "$srvName unreachable • Showing offline downloads only"
+                                }
+                            } else {
+                                "Sign in to stream and download music from your Plex server"
+                            }
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    WmpAeroGlossyButton(
+                                        label = "Plex: ${if (settings.plexEnabled) "On" else "Off"}",
+                                        selected = settings.plexEnabled,
+                                        palette = palette,
+                                        onClick = { onTogglePlex(!settings.plexEnabled) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("wmp_settings_plex")
+                                    )
+                                    WmpAeroGlossyButton(
+                                        label = "Quality: ${settings.plexAudioQuality.displayName}",
+                                        selected = false,
+                                        palette = palette,
+                                        onClick = { onSelectPlexAudioQuality(settings.plexAudioQuality.next()) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("wmp_settings_plex_quality")
+                                    )
+                                }
+
+                                WmpAeroGlossyButton(
+                                    label = if (plexConnected) {
+                                        "Plex Server Login (${plexServerName.ifBlank { "Connected" }})"
+                                    } else {
+                                        "Plex Server Login"
+                                    },
+                                    selected = false,
+                                    palette = palette,
+                                    onClick = onOpenPlexLogin,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_plex_login")
+                                )
+
+                                if (plexConnected) {
+                                    WmpAeroGlossyButton(
+                                        label = if (plexSyncing) "Rescanning Plex library…" else "Rescan Plex library",
+                                        selected = plexSyncing,
+                                        palette = palette,
+                                        onClick = { if (!plexSyncing) onRescanPlexLibrary() },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wmp_settings_plex_rescan")
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
+
+                        val cacheUsedLabel = Formatter.formatShortFileSize(context, plexState.streamCacheBytes)
+                        WmpControlPanelSection(
+                            title = "Streaming Cache & Queue Preload",
+                            subtitle = "Using $cacheUsedLabel (${plexState.streamCacheFileCount} cached tracks) • Limit: ${settings.plexStreamCacheLimit.displayName}"
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                WmpAeroGlossyButton(
+                                    label = "Cache size limit: ${settings.plexStreamCacheLimit.displayName}",
+                                    selected = settings.plexStreamCacheLimit != PlexStreamCacheLimit.OFF,
+                                    palette = palette,
+                                    onClick = { onSelectPlexStreamCacheLimit(settings.plexStreamCacheLimit.next()) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_plex_cache_limit")
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    (0..3).forEach { count ->
+                                        WmpAeroGlossyButton(
+                                            label = if (count == 0) "Preload Off" else "Preload $count",
+                                            selected = settings.plexPreloadNextCount == count,
+                                            palette = palette,
+                                            onClick = { onSelectPlexPreloadCount(count) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("wmp_settings_plex_preload_$count")
+                                        )
+                                    }
+                                }
+
+                                WmpAeroGlossyButton(
+                                    label = "Clear streaming cache ($cacheUsedLabel)",
+                                    selected = false,
+                                    palette = palette,
+                                    onClick = onClearPlexStreamCache,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_plex_clear_cache")
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
+
+                        val totalOfflineBytes = plexState.offlineItems.sumOf { it.fileSizeBytes }
+                        val totalOfflineLabel = Formatter.formatShortFileSize(context, totalOfflineBytes)
+                        WmpControlPanelSection(
+                            title = "Offline Media Manager",
+                            subtitle = if (plexState.offlineItems.isEmpty()) {
+                                "No offline Plex downloads yet. Long-press any Plex song or album in your library to download."
+                            } else {
+                                "${plexState.offlineAlbums.size} albums • ${plexState.offlineItems.size} songs • $totalOfflineLabel total"
+                            }
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val activeFolderLabel = com.example.plex.PlexDownloadManager.describeFolderUri(settings.plexOfflineFolderUri)
+                                WmpAeroGlossyButton(
+                                    label = "Save offline files locally: ${if (settings.plexSaveOfflineLocally) "Files on phone ($activeFolderLabel)" else "Saved in app only"}",
+                                    selected = settings.plexSaveOfflineLocally,
+                                    palette = palette,
+                                    onClick = { onTogglePlexSaveOfflineLocally(!settings.plexSaveOfflineLocally) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_plex_save_offline_locally")
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    WmpAeroGlossyButton(
+                                        label = if (settings.plexOfflineFolderUri.isNullOrBlank()) {
+                                            "Choose Download Folder…"
+                                        } else {
+                                            "Change Folder ($activeFolderLabel)"
+                                        },
+                                        selected = !settings.plexOfflineFolderUri.isNullOrBlank(),
+                                        palette = palette,
+                                        onClick = onPickPlexOfflineFolder,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("wmp_settings_plex_pick_download_folder")
+                                    )
+                                    if (!settings.plexOfflineFolderUri.isNullOrBlank()) {
+                                        WmpAeroGlossyButton(
+                                            label = "Default",
+                                            selected = false,
+                                            palette = palette,
+                                            onClick = onResetPlexOfflineFolder,
+                                            modifier = Modifier.testTag("wmp_settings_plex_reset_download_folder")
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (settings.plexSaveOfflineLocally) {
+                                        "Offline Plex files are saved to $activeFolderLabel on your phone so other apps can access them."
+                                    } else {
+                                        "Turn on or pick a folder to save offline Plex files on your phone for other apps."
+                                    },
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 11.sp,
+                                    color = Win7Tokens.TextSecondary
+                                )
+
+                                if (plexConnected) {
+                                    val plexAlbumCount = libraryState.albums.count { album ->
+                                        album.tracks.any { it.isPlexTrack }
+                                    }
+                                    WmpAeroGlossyButton(
+                                        label = if (plexAlbumCount > 0) {
+                                            "Batch Download Albums ($plexAlbumCount)…"
+                                        } else {
+                                            "Batch Download Albums…"
+                                        },
+                                        selected = true,
+                                        palette = palette,
+                                        onClick = onOpenBatchDownloadAlbums,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wmp_settings_plex_batch_download_albums")
+                                    )
+                                }
+
+                                if (plexState.offlineItems.isNotEmpty()) {
+                                    WmpAeroGlossyButton(
+                                        label = "Delete all offline downloads ($totalOfflineLabel)",
+                                        selected = false,
+                                        palette = palette,
+                                        onClick = onClearAllPlexOfflineDownloads,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wmp_settings_plex_delete_all_offline")
+                                    )
+
+                                    // Downloaded Albums
+                                    if (plexState.offlineAlbums.isNotEmpty()) {
+                                        Text(
+                                            text = "Downloaded Albums (${plexState.offlineAlbums.size})",
+                                            fontFamily = OpenSansFamily,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Win7Tokens.TextBody
+                                        )
+                                        plexState.offlineAlbums.forEach { album ->
+                                            val albumSizeStr = Formatter.formatShortFileSize(context, album.totalBytes)
+                                            WmpWin7ExplorerItemSurface(
+                                                selected = false,
+                                                onClick = {},
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("wmp_offline_album_${album.albumKey}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 56.dp)
+                                                        .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = album.albumName,
+                                                            fontFamily = OpenSansFamily,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Win7Tokens.TextBody,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "${album.artistName} • ${album.trackCount} song${if (album.trackCount == 1) "" else "s"}",
+                                                            fontFamily = OpenSansFamily,
+                                                            fontSize = 11.sp,
+                                                            color = Win7Tokens.TextSecondary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "${album.storageBadge} • $albumSizeStr • ${album.formatSummary}",
+                                                            fontFamily = OpenSansFamily,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (album.allSharedStorage) Color(0xFF0A6E31) else Color(0xFF0066CC),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = {
+                                                            onRemoveOfflinePlexAlbum(
+                                                                album.albumName,
+                                                                album.tracks.map { it.fileId }
+                                                            )
+                                                        },
+                                                        modifier = Modifier.testTag("wmp_offline_album_delete_${album.albumKey}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.DeleteOutline,
+                                                            contentDescription = "Delete album ${album.albumName}",
+                                                            tint = Color(0xFFC02A3A),
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
+                                        }
+                                    }
+
+                                    // Downloaded Songs
+                                    Text(
+                                        text = "Downloaded Songs (${plexState.offlineItems.size})",
+                                        fontFamily = OpenSansFamily,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Win7Tokens.TextBody
+                                    )
+                                    plexState.offlineItems.forEach { item ->
+                                        val sizeStr = Formatter.formatShortFileSize(context, item.fileSizeBytes)
+                                        WmpWin7ExplorerItemSurface(
+                                            selected = false,
+                                            onClick = {},
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("wmp_offline_item_${item.fileId}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 54.dp)
+                                                    .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = item.title,
+                                                        fontFamily = OpenSansFamily,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = Win7Tokens.TextBody,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${item.artist} • ${item.album}",
+                                                        fontFamily = OpenSansFamily,
+                                                        fontSize = 11.sp,
+                                                        color = Win7Tokens.TextSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${item.storageBadge} • $sizeStr • ${item.formatLabel}",
+                                                        fontFamily = OpenSansFamily,
+                                                        fontSize = 11.sp,
+                                                        color = if (item.isSharedStorage) Color(0xFF0A6E31) else Color(0xFF0066CC),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { onRemoveOfflinePlexTrack(item.fileId) },
+                                                    modifier = Modifier.testTag("wmp_offline_delete_${item.fileId}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.DeleteOutline,
+                                                        contentDescription = "Delete ${item.title}",
+                                                        tint = Color(0xFFC02A3A),
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        HorizontalDivider(thickness = 1.dp, color = Win7Tokens.DividerLight)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsCategory.SUBSONIC -> {
+                        WmpControlPanelSection(
+                            title = "Subsonic / Navidrome Server",
+                            subtitle = if (subsonicState.session.isConnected) {
+                                "Connected to ${subsonicState.session.displayServerName} • ${subsonicState.trackCount} songs"
+                            } else {
+                                "Connect Navidrome, Subsonic, Airsonic, or Gonic servers"
+                            }
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    WmpAeroGlossyButton(
+                                        label = "Subsonic: ${if (settings.subsonicEnabled) "On" else "Off"}",
+                                        selected = settings.subsonicEnabled,
+                                        palette = palette,
+                                        onClick = { onToggleSubsonic(!settings.subsonicEnabled) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("wmp_settings_subsonic")
+                                    )
+                                    WmpAeroGlossyButton(
+                                        label = "Quality: ${settings.subsonicAudioQuality.displayName}",
+                                        selected = false,
+                                        palette = palette,
+                                        onClick = { onSelectSubsonicAudioQuality(settings.subsonicAudioQuality.next()) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("wmp_settings_subsonic_quality")
+                                    )
+                                }
+
+                                WmpAeroGlossyButton(
+                                    label = if (subsonicState.session.isConnected) {
+                                        "Manage Subsonic Server (${subsonicState.session.displayServerName})"
+                                    } else {
+                                        "Connect Subsonic / Navidrome Server"
+                                    },
+                                    selected = false,
+                                    palette = palette,
+                                    onClick = onOpenSubsonicLogin,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_subsonic_login")
+                                )
+
+                                if (subsonicState.session.isConnected) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        WmpAeroGlossyButton(
+                                            label = if (subsonicState.isSyncingLibrary) "Syncing…" else "Rescan library",
+                                            selected = subsonicState.isSyncingLibrary,
+                                            palette = palette,
+                                            onClick = { if (!subsonicState.isSyncingLibrary) onRescanSubsonicLibrary() },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("wmp_settings_subsonic_rescan")
+                                        )
+                                        WmpAeroGlossyButton(
+                                            label = "Disconnect",
+                                            selected = false,
+                                            palette = palette,
+                                            onClick = onDisconnectSubsonic,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("wmp_settings_subsonic_disconnect")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsCategory.SPOTIFY -> {
+                        WmpControlPanelSection(
+                            title = "Spotify",
+                            subtitle = if (spotifyConnected) "Connected to Spotify" else "Connect your Spotify Premium account"
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                WmpAeroGlossyButton(
+                                    label = "Spotify: ${if (settings.spotifyEnabled) "On" else "Off"}",
+                                    selected = settings.spotifyEnabled,
+                                    palette = palette,
+                                    onClick = { onToggleSpotify(!settings.spotifyEnabled) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_spotify")
+                                )
+
+                                WmpAeroGlossyButton(
+                                    label = "Spotify quality: ${settings.spotifyAudioQuality.displayName} (${settings.spotifyAudioQuality.bitrateLabel})",
+                                    selected = false,
+                                    palette = palette,
+                                    onClick = { onSelectSpotifyAudioQuality(settings.spotifyAudioQuality.next()) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_spotify_quality")
+                                )
+
+                                Text(
+                                    text = "In-app Spotify playback uses the Web Playback SDK (up to 256 kbps AAC on Premium).",
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 11.sp,
+                                    color = Win7Tokens.TextSecondary
+                                )
+
+                                WmpAeroGlossyButton(
+                                    label = if (spotifyConnected) "Spotify Setup Guide (Connected)" else "Connect Spotify / Setup Guide",
+                                    selected = false,
+                                    palette = palette,
+                                    onClick = onOpenSpotifySetupGuide,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_spotify_setup")
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -382,7 +1039,7 @@ private fun WmpControlPanelSection(
                 fontFamily = OpenSansFamily,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Normal,
-                color = Win7Tokens.ControlPanelHeading // Iconic Windows 7 Control Panel #003399 heading
+                color = Win7Tokens.ControlPanelHeading
             )
             Text(
                 text = subtitle,
@@ -395,11 +1052,6 @@ private fun WmpControlPanelSection(
     }
 }
 
-/**
- * Exact Windows 7 `aero.msstyles` RadioButton:
- * Glossy recessed circular well with silver-to-white gradient, `#707070`/`#3C7FB1` rim,
- * and luminous jewel-sapphire inner sphere when checked.
- */
 @Composable
 private fun WmpWin7RadioButton(
     selected: Boolean,
@@ -409,7 +1061,6 @@ private fun WmpWin7RadioButton(
         val radius = size.minDimension / 2f
         val strokePx = 1.dp.toPx()
 
-        // Recessed circular shell fill
         drawCircle(
             brush = Brush.radialGradient(
                 colors = if (selected) {
@@ -423,14 +1074,12 @@ private fun WmpWin7RadioButton(
             radius = radius - strokePx * 0.5f
         )
 
-        // Outer crisp Win7 steel/blue rim
         drawCircle(
             color = if (selected) Win7Tokens.BtnHoverBorder else Color(0xFF8E8F8F),
             radius = radius - strokePx * 0.5f,
             style = Stroke(width = strokePx)
         )
 
-        // Luminous cobalt-cyan jewel sphere when selected
         if (selected) {
             val dotRadius = radius * 0.44f
             drawCircle(
@@ -449,11 +1098,6 @@ private fun WmpWin7RadioButton(
     }
 }
 
-/**
- * Authentic Windows 7 "Window Color and Appearance" beveled glossy Aero Glass swatch tile:
- * Dual dark outer + luminous white inner bevel, smooth light-to-dark glass sheen,
- * curved upper glass highlight, and crisp sky-blue selection frame with 48.dp touch target.
- */
 @Composable
 private fun WmpWin7GlassSwatch(
     colorOption: WmpAeroColor,
@@ -523,7 +1167,6 @@ private fun WmpWin7GlassSwatch(
                     val cornerPx = 3.dp.toPx()
                     val strokePx = 1.dp.toPx()
 
-                    // Smooth light-to-dark Windows 7 Aero Glass swatch gradient
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             0f to glow,
@@ -534,7 +1177,6 @@ private fun WmpWin7GlassSwatch(
                         cornerRadius = CornerRadius(cornerPx)
                     )
 
-                    // Subtle glossy upper glass sheen (smooth optical curvature)
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             0f to Color.White.copy(alpha = 0.44f),
@@ -545,7 +1187,6 @@ private fun WmpWin7GlassSwatch(
                         cornerRadius = CornerRadius(cornerPx)
                     )
 
-                    // Dual Windows 7 glass tile bevel (dark outer frame + luminous white inner rim)
                     drawWin7BevelBorder(
                         outerColor = Color.Black.copy(alpha = if (isSelected) 0.56f else 0.38f),
                         innerHighlightColor = Color.White.copy(alpha = 0.72f),

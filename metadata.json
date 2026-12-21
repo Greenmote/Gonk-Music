@@ -1,5 +1,5 @@
 {
-  "name": "Kern Music",
+  "name": "Gonk Music",
   "description": "Offline local music player with folder scanning, automatic metadata and album art indexing, Material You theming, Media3 playback, and a Classic iPod Click Wheel UI mode.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

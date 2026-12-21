@@ -2,10 +2,13 @@ package com.example.spotify
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
+import com.example.data.local.HOME_AUTO_REFRESH_INTERVAL_MS
 import com.example.data.local.SpotifyAudioQuality
 import com.example.data.local.TrackEntity
 import com.example.data.repository.RepeatMode
 import com.example.playback.PlaybackUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -14,9 +17,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Coordinates Spotify PKCE authentication, complete paginated Spotify library sync
@@ -43,7 +51,7 @@ class SpotifyController(
     val spotifyTracks: StateFlow<List<TrackEntity>> = _spotifyTracks.asStateFlow()
 
     private val _unifiedPlaybackState = MutableStateFlow(
-        PlaybackUiState(outputDeviceName = "Kern Music (Spotify)")
+        PlaybackUiState(outputDeviceName = "Gonk Music (Spotify)")
     )
     val unifiedPlaybackState: StateFlow<PlaybackUiState> = _unifiedPlaybackState.asStateFlow()
 
@@ -53,6 +61,10 @@ class SpotifyController(
     private var catalogSearchJob: Job? = null
     private var homeFeedJob: Job? = null
     private var detailLoadJob: Job? = null
+    private var homeFeedRequestSeq: Long = 0L
+    private var lastHomeFeedRefreshedMs: Long = 0L
+    private var artistDetailRequestSeq: Long = 0L
+    private var albumDetailRequestSeq: Long = 0L
     private var hasLoadedInitialData = false
     private var activeQueue: List<TrackEntity> = emptyList()
     private var activeIndex: Int = -1
@@ -67,7 +79,28 @@ class SpotifyController(
     private var lastReportedTrackUri: String? = null
     private var lastManualActionMs: Long = 0L
 
+    private val _isForegroundActive = MutableStateFlow(true)
+    private var lastBackgroundedElapsedMs: Long = 0L
+
+    fun setForegroundActive(active: Boolean) {
+        if (_isForegroundActive.value == active) return
+        if (!active) {
+            lastBackgroundedElapsedMs = SystemClock.elapsedRealtime()
+        } else if (lastBackgroundedElapsedMs > 0L) {
+            val elapsed = (SystemClock.elapsedRealtime() - lastBackgroundedElapsedMs).coerceAtLeast(0L)
+            lastBackgroundedElapsedMs = 0L
+            val pb = _unifiedPlaybackState.value
+            if (pb.isPlaying && pb.durationMs > 0L && elapsed > 0L) {
+                val nextPos = (pb.positionMs + elapsed).coerceAtMost(pb.durationMs)
+                _unifiedPlaybackState.update { it.copy(positionMs = nextPos) }
+            }
+        }
+        _isForegroundActive.value = active
+        sdkController.setWebViewActive(active || _unifiedPlaybackState.value.isPlaying)
+    }
+
     fun setGaplessPlaybackEnabled(enabled: Boolean) {
+        if (gaplessPlaybackEnabled == enabled) return
         gaplessPlaybackEnabled = enabled
         if (enabled) {
             interTrackGapJob?.cancel()
@@ -76,6 +109,7 @@ class SpotifyController(
     }
 
     fun setAudioQuality(quality: SpotifyAudioQuality) {
+        if (preferredAudioQuality == quality) return
         preferredAudioQuality = quality
         sdkController.setAudioQualityPreference(quality.name)
     }
@@ -90,7 +124,7 @@ class SpotifyController(
     init {
         observeSession()
         observeOAuthCallbacks()
-        startPlaybackTicker()
+        observePlaybackTickerLifecycle()
     }
 
     private fun observeSession() {
@@ -123,7 +157,7 @@ class SpotifyController(
                     activeQueue = emptyList()
                     activeIndex = -1
                     _spotifyTracks.value = emptyList()
-                    _unifiedPlaybackState.value = PlaybackUiState(outputDeviceName = "Kern Music (Spotify)")
+                    _unifiedPlaybackState.value = PlaybackUiState(outputDeviceName = "Gonk Music (Spotify)")
                 }
             }
         }
@@ -138,20 +172,35 @@ class SpotifyController(
         }
     }
 
-    private fun startPlaybackTicker() {
-        positionTickerJob?.cancel()
-        positionTickerJob = scope.launch {
-            while (isActive) {
-                delay(500L)
-                val pb = _uiState.value.playback
-                if (pb.isPlaying && pb.durationMs > 0L) {
-                    val nextPos = (pb.positionMs + 500L).coerceAtMost(pb.durationMs)
-                    _uiState.update { st ->
-                        st.copy(playback = st.playback.copy(positionMs = nextPos))
+    private fun observePlaybackTickerLifecycle() {
+        scope.launch {
+            combine(
+                _isForegroundActive,
+                _unifiedPlaybackState.map { it.isPlaying }.distinctUntilChanged()
+            ) { foreground, playing ->
+                foreground to playing
+            }.distinctUntilChanged().collect { (foreground, playing) ->
+                sdkController.setWebViewActive(foreground || playing)
+                if (foreground && playing) {
+                    if (positionTickerJob?.isActive != true) {
+                        positionTickerJob = scope.launch {
+                            while (isActive) {
+                                delay(500L)
+                                val pb = _unifiedPlaybackState.value
+                                if (!pb.isPlaying) break
+                                if (pb.durationMs > 0L) {
+                                    val nextPos = (pb.positionMs + 500L).coerceAtMost(pb.durationMs)
+                                    if (nextPos != pb.positionMs) {
+                                        _unifiedPlaybackState.update { u -> u.copy(positionMs = nextPos) }
+                                    }
+                                }
+                            }
+                            positionTickerJob = null
+                        }
                     }
-                    _unifiedPlaybackState.update { u ->
-                        u.copy(positionMs = nextPos)
-                    }
+                } else {
+                    positionTickerJob?.cancel()
+                    positionTickerJob = null
                 }
             }
         }
@@ -243,6 +292,7 @@ class SpotifyController(
             sdkController.disconnect()
             authManager.signOut(keepClientId = true)
             libraryCache.clear()
+            lastHomeFeedRefreshedMs = 0L
             hasTransferredToInAppDevice = false
             rawCatalogTracks.clear()
             savedAlbumTrackUris.clear()
@@ -252,7 +302,7 @@ class SpotifyController(
             activeQueue = emptyList()
             activeIndex = -1
             _spotifyTracks.value = emptyList()
-            _unifiedPlaybackState.value = PlaybackUiState(outputDeviceName = "Kern Music (Spotify)")
+            _unifiedPlaybackState.value = PlaybackUiState(outputDeviceName = "Gonk Music (Spotify)")
             _uiState.update {
                 SpotifyUiState(
                     session = authManager.currentSession(),
@@ -291,12 +341,12 @@ class SpotifyController(
                             sdkState = SpotifySdkConnectionState.READY,
                             sdkDeviceId = event.deviceId,
                             activeDeviceId = event.deviceId,
-                            activeDeviceName = "Kern Music (In-App)",
+                            activeDeviceName = "Gonk Music (In-App)",
                             errorMessage = null
                         )
                     )
                 }
-                _unifiedPlaybackState.update { it.copy(outputDeviceName = "Kern Music (Spotify)", playbackError = null) }
+                _unifiedPlaybackState.update { it.copy(outputDeviceName = "Gonk Music (Spotify)", playbackError = null) }
             }
 
             is SpotifySdkEvent.NotReady -> {
@@ -434,7 +484,8 @@ class SpotifyController(
                             albumArtUrl = entity.artworkUrl,
                             releaseYear = entity.year,
                             durationMs = entity.durationMs,
-                            trackNumber = entity.trackNumber ?: 0
+                            trackNumber = entity.trackNumber ?: 0,
+                            discNumber = entity.discNumber ?: 0
                         )
                     )
                 }
@@ -442,19 +493,54 @@ class SpotifyController(
                 _spotifyTracks.value = cached
             }
 
-            apiClient.getCurrentUserProfile().onSuccess { profile ->
-                authManager.updateUserProfile(profile.displayName, profile.product)
-                if (!profile.product.equals("premium", ignoreCase = true)) {
-                    _uiState.update { st ->
-                        st.copy(
-                            playback = st.playback.copy(
-                                errorMessage = "Connected as Spotify Free. Browsing works, while in-app playback requires Spotify Premium."
+            // Hydrate cached Spotify Home feed immediately so switching to Home never refreshes on launch
+            val cachedHomeFeed = libraryCache.loadHomeFeed()
+            val homeFeedSyncedAt = libraryCache.lastHomeFeedSyncMs()
+            if (cachedHomeFeed != null && !_uiState.value.homeFeed.hasLoaded) {
+                lastHomeFeedRefreshedMs = homeFeedSyncedAt
+                _uiState.update { st ->
+                    st.copy(homeFeed = cachedHomeFeed)
+                }
+            }
+
+            val now = System.currentTimeMillis()
+            val lastLibrarySync = libraryCache.lastLibrarySyncMs()
+            val hasFreshLibraryCache = cached.isNotEmpty() &&
+                lastLibrarySync > 0L &&
+                (now - lastLibrarySync) in 0L until HOME_AUTO_REFRESH_INTERVAL_MS
+
+            if (!hasFreshLibraryCache || _uiState.value.session.userProduct.isBlank()) {
+                apiClient.getCurrentUserProfile().onSuccess { profile ->
+                    authManager.updateUserProfile(profile.displayName, profile.product)
+                    if (!profile.product.equals("premium", ignoreCase = true)) {
+                        _uiState.update { st ->
+                            st.copy(
+                                playback = st.playback.copy(
+                                    errorMessage = "Connected as Spotify Free. Browsing works, while in-app playback requires Spotify Premium."
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
-            syncUnifiedLibrary(force = true)
+
+            if (!hasFreshLibraryCache) {
+                syncUnifiedLibrary(force = false)
+            }
+        }
+    }
+
+    fun refreshIfStale(maxAgeMs: Long = HOME_AUTO_REFRESH_INTERVAL_MS) {
+        if (!_uiState.value.session.isAuthenticated) return
+        val now = System.currentTimeMillis()
+        val lastLibSync = libraryCache.lastLibrarySyncMs()
+        if (_spotifyTracks.value.isEmpty() || lastLibSync <= 0L || (now - lastLibSync) >= maxAgeMs) {
+            syncUnifiedLibrary(force = false)
+        }
+        val lastHomeSync = maxOf(lastHomeFeedRefreshedMs, libraryCache.lastHomeFeedSyncMs())
+        val homeFeed = _uiState.value.homeFeed
+        if (!homeFeed.hasLoaded || homeFeed.isEmpty || lastHomeSync <= 0L || (now - lastHomeSync) >= maxAgeMs) {
+            loadHomeFeed(force = true)
         }
     }
 
@@ -489,15 +575,35 @@ class SpotifyController(
             val freshSavedAlbumIds = HashSet<String>()
             val likedSavedMap = HashMap<String, Boolean>()
 
+            // Snapshot prior saved-album state so transient network/rate-limit/offline failures NEVER wipe Albums & Artists
+            val previousSavedAlbums = _uiState.value.savedAlbums
+            val previousSavedAlbumTrackUris = savedAlbumTrackUris.toSet()
+            val previousSavedAlbumIds = savedAlbumIds.toSet()
+            val previousSavedAlbumTracks = rawCatalogTracks.values.filter { track ->
+                track.uri in previousSavedAlbumTrackUris ||
+                    (track.albumId != null && track.albumId in previousSavedAlbumIds)
+            }
+
             // 1. ALL Saved Albums + all of their tracks FIRST so Albums & Artists populate immediately
             val collectedAlbums = mutableListOf<SpotifyAlbumItem>()
             val albumSavedMap = HashMap<String, Boolean>()
             var nextAlbumsUrl: String? = null
             var albumsTotal = 0
             var albumPages = 0
+            var savedAlbumsFetchSucceeded = false
+            var savedAlbumsFetchComplete = false
+            var savedAlbumsError: String? = null
             while (albumPages < MAX_PAGINATION_PAGES && isActive) {
-                val page = apiClient.getSavedAlbums(nextUrl = nextAlbumsUrl, limit = 50).getOrNull() ?: break
+                val res = apiClient.getSavedAlbums(nextUrl = nextAlbumsUrl, limit = 50)
+                if (res.isFailure) {
+                    if (albumPages == 0) {
+                        savedAlbumsError = res.exceptionOrNull()?.message
+                    }
+                    break
+                }
+                val page = res.getOrThrow()
                 if (albumPages == 0) {
+                    savedAlbumsFetchSucceeded = true
                     albumsTotal = page.total
                 }
                 collectedAlbums.addAll(page.items)
@@ -525,7 +631,10 @@ class SpotifyController(
                 if (albumPages <= 3 || albumPages % 3 == 0 || nextAlbumsUrl == null) {
                     mergeAndEmitProgress(freshCatalog, freshSavedAlbumTrackUris, freshSavedAlbumIds, likedSavedMap)
                 }
-                if (nextAlbumsUrl == null) break
+                if (nextAlbumsUrl == null) {
+                    savedAlbumsFetchComplete = true
+                    break
+                }
                 if (albumPages > 4) delay(40L)
             }
 
@@ -533,8 +642,9 @@ class SpotifyController(
             val albumsNeedingMore = collectedAlbums.filter {
                 it.inlineTracks.isEmpty() || !it.inlineTracksNextUrl.isNullOrBlank()
             }
-            for (album in albumsNeedingMore) {
-                if (!isActive) break
+            albumsNeedingMore.forEachIndexed { idx, album ->
+                if (!isActive) return@forEachIndexed
+                if (idx > 0) delay(45L)
                 var nextTrackUrl = album.inlineTracksNextUrl
                 var subPages = 0
                 while (subPages < 20 && isActive) {
@@ -547,13 +657,36 @@ class SpotifyController(
                     subPages++
                     if (nextTrackUrl == null) break
                 }
+                if ((idx + 1) % 3 == 0 || idx == albumsNeedingMore.lastIndex) {
+                    mergeAndEmitProgress(freshCatalog, freshSavedAlbumTrackUris, freshSavedAlbumIds, likedSavedMap)
+                }
             }
-            _uiState.update { it.copy(savedAlbums = collectedAlbums.distinctBy { a -> a.id }) }
-            // Replace saved album tracking sets authoritatively as soon as saved albums finish
+
+            val reconciledSaved = reconcileSavedAlbumSets(
+                previousAlbums = previousSavedAlbums,
+                previousTrackUris = previousSavedAlbumTrackUris,
+                previousAlbumIds = previousSavedAlbumIds,
+                fetchedAlbums = collectedAlbums,
+                fetchedTrackUris = freshSavedAlbumTrackUris,
+                fetchedAlbumIds = freshSavedAlbumIds,
+                fetchSucceeded = savedAlbumsFetchSucceeded,
+                fetchComplete = savedAlbumsFetchComplete
+            )
+            if (!savedAlbumsFetchComplete) {
+                previousSavedAlbumTracks.forEach { cachedTrack ->
+                    freshCatalog.putIfAbsent(cachedTrack.uri, cachedTrack)
+                }
+            }
+            freshSavedAlbumTrackUris.clear()
+            freshSavedAlbumTrackUris.addAll(reconciledSaved.trackUris)
+            freshSavedAlbumIds.clear()
+            freshSavedAlbumIds.addAll(reconciledSaved.albumIds)
+
+            _uiState.update { it.copy(savedAlbums = reconciledSaved.albums) }
             savedAlbumTrackUris.clear()
-            savedAlbumTrackUris.addAll(freshSavedAlbumTrackUris)
+            savedAlbumTrackUris.addAll(reconciledSaved.trackUris)
             savedAlbumIds.clear()
-            savedAlbumIds.addAll(freshSavedAlbumIds)
+            savedAlbumIds.addAll(reconciledSaved.albumIds)
             mergeAndEmitProgress(freshCatalog, freshSavedAlbumTrackUris, freshSavedAlbumIds, likedSavedMap)
 
             // 2. ALL Liked Songs (paginated to completion)
@@ -561,10 +694,14 @@ class SpotifyController(
             var nextLikedUrl: String? = null
             var likedTotal = 0
             var likedPages = 0
+            var likedSongsFetchSucceeded = false
+            var likedSongsFetchComplete = false
             while (likedPages < MAX_PAGINATION_PAGES && isActive) {
                 val res = apiClient.getLikedSongs(nextUrl = nextLikedUrl, limit = 50)
-                val page = res.getOrNull() ?: break
+                if (res.isFailure) break
+                val page = res.getOrThrow()
                 if (likedPages == 0) {
+                    likedSongsFetchSucceeded = true
                     likedTotal = page.total
                 }
                 collectedLiked.addAll(page.items)
@@ -589,25 +726,41 @@ class SpotifyController(
                 if (likedPages <= 4 || likedPages % 3 == 0 || nextLikedUrl == null) {
                     mergeAndEmitProgress(freshCatalog, freshSavedAlbumTrackUris, freshSavedAlbumIds, likedSavedMap)
                 }
-                if (nextLikedUrl == null) break
+                if (nextLikedUrl == null) {
+                    likedSongsFetchComplete = true
+                    break
+                }
                 if (likedPages > 6) delay(40L)
             }
 
-            _uiState.update { st ->
-                st.copy(
-                    likedSongs = collectedLiked.distinctBy { it.uri },
-                    likedSongsNextUrl = null,
-                    likedSongsTotal = likedTotal.coerceAtLeast(collectedLiked.size),
-                    savedLibraryStatus = st.savedLibraryStatus + likedSavedMap
-                )
+            if (likedSongsFetchSucceeded) {
+                _uiState.update { st ->
+                    val mergedLiked = if (likedSongsFetchComplete) {
+                        collectedLiked.distinctBy { it.uri }
+                    } else {
+                        (collectedLiked + st.likedSongs).distinctBy { it.uri }
+                    }
+                    st.copy(
+                        likedSongs = mergedLiked,
+                        likedSongsNextUrl = null,
+                        likedSongsTotal = likedTotal.coerceAtLeast(mergedLiked.size),
+                        savedLibraryStatus = st.savedLibraryStatus + likedSavedMap
+                    )
+                }
             }
 
             // 3. ALL Followed Artists (for genre metadata)
             val collectedArtists = mutableListOf<SpotifyArtistItem>()
             var nextArtistsUrl: String? = null
             var artistPages = 0
+            var followedArtistsFetchSucceeded = false
             while (artistPages < MAX_PAGINATION_PAGES && isActive) {
-                val page = apiClient.getFollowedArtists(nextUrl = nextArtistsUrl, limit = 50).getOrNull() ?: break
+                val res = apiClient.getFollowedArtists(nextUrl = nextArtistsUrl, limit = 50)
+                if (res.isFailure) break
+                val page = res.getOrThrow()
+                if (artistPages == 0) {
+                    followedArtistsFetchSucceeded = true
+                }
                 collectedArtists.addAll(page.items)
                 page.items.forEach { artist ->
                     val primaryGenre = artist.genres.firstOrNull()?.replaceFirstChar { it.uppercase() }
@@ -619,79 +772,116 @@ class SpotifyController(
                 artistPages++
                 if (nextArtistsUrl == null) break
             }
-            _uiState.update { st ->
-                val followedMap = collectedArtists.associate { it.uri to true }
-                st.copy(
-                    followedArtists = collectedArtists.distinctBy { a -> a.id },
-                    savedLibraryStatus = st.savedLibraryStatus + followedMap
-                )
+            if (followedArtistsFetchSucceeded) {
+                _uiState.update { st ->
+                    val followedMap = collectedArtists.associate { it.uri to true }
+                    st.copy(
+                        followedArtists = collectedArtists.distinctBy { a -> a.id },
+                        savedLibraryStatus = st.savedLibraryStatus + followedMap
+                    )
+                }
             }
 
             // 4. ALL Playlists + ALL items in each playlist (paginated to completion)
             val collectedPlaylists = mutableListOf<SpotifyPlaylistItem>()
             var nextPlaylistsUrl: String? = null
             var playlistPages = 0
+            var playlistsFetchSucceeded = false
             while (playlistPages < MAX_PAGINATION_PAGES && isActive) {
-                val page = apiClient.getPlaylists(nextUrl = nextPlaylistsUrl, limit = 50).getOrNull() ?: break
+                val res = apiClient.getPlaylists(nextUrl = nextPlaylistsUrl, limit = 50)
+                if (res.isFailure) break
+                val page = res.getOrThrow()
+                if (playlistPages == 0) {
+                    playlistsFetchSucceeded = true
+                }
                 collectedPlaylists.addAll(page.items)
                 nextPlaylistsUrl = page.nextUrl
                 playlistPages++
                 if (nextPlaylistsUrl == null) break
             }
-            val uniquePlaylists = collectedPlaylists.distinctBy { it.id }
-            _uiState.update { it.copy(playlists = uniquePlaylists) }
-            // Refresh personalized Home feed once followed artists, saved albums & playlists are synced
+            val uniquePlaylists = if (playlistsFetchSucceeded) {
+                collectedPlaylists.distinctBy { it.id }
+            } else {
+                _uiState.value.playlists
+            }
+            if (playlistsFetchSucceeded) {
+                _uiState.update { it.copy(playlists = uniquePlaylists) }
+            }
+            // Refresh personalized Home feed once followed artists, saved albums & playlists are synced,
+            // without cancelling an already-running Home load.
             val currentHome = _uiState.value.homeFeed
-            val shouldRefreshHome = !currentHome.hasLoaded ||
-                currentHome.quickPicks.size < 4 ||
-                (currentHome.madeForYouPlaylists.isEmpty() && uniquePlaylists.isNotEmpty())
-            loadHomeFeed(force = shouldRefreshHome)
+            if (homeFeedJob?.isActive != true) {
+                val shouldRefreshHome = !currentHome.hasLoaded ||
+                    currentHome.isEmpty ||
+                    (currentHome.quickPicks.size < 4 && uniquePlaylists.isNotEmpty()) ||
+                    (currentHome.madeForYouPlaylists.isEmpty() && uniquePlaylists.isNotEmpty())
+                if (shouldRefreshHome) {
+                    loadHomeFeed(force = true)
+                }
+            }
 
-            uniquePlaylists.forEachIndexed { idx, playlist ->
-                if (!isActive) return@forEachIndexed
-                _uiState.update { st ->
-                    st.copy(
-                        syncProgressLabel = "Syncing Spotify playlists…",
-                        syncProcessed = idx + 1,
-                        syncTotal = uniquePlaylists.size
-                    )
-                }
-                var nextItemsUrl: String? = null
-                var itemPages = 0
-                while (itemPages < MAX_PLAYLIST_ITEM_PAGES && isActive) {
-                    val page = apiClient.getPlaylistItemsPage(
-                        playlistId = playlist.id,
-                        nextUrl = nextItemsUrl,
-                        limit = 100
-                    ).getOrNull() ?: break
-                    page.items.forEach { track ->
-                        freshCatalog.putIfAbsent(track.uri, track)
+            if (playlistsFetchSucceeded) {
+                uniquePlaylists.forEachIndexed { idx, playlist ->
+                    if (!isActive) return@forEachIndexed
+                    _uiState.update { st ->
+                        st.copy(
+                            syncProgressLabel = "Syncing Spotify playlists…",
+                            syncProcessed = idx + 1,
+                            syncTotal = uniquePlaylists.size
+                        )
                     }
-                    nextItemsUrl = page.nextUrl
-                    itemPages++
-                    if (nextItemsUrl == null) break
-                    delay(35L)
-                }
-                if ((idx + 1) % 3 == 0 || idx == uniquePlaylists.lastIndex) {
-                    mergeAndEmitProgress(freshCatalog, freshSavedAlbumTrackUris, freshSavedAlbumIds, likedSavedMap)
+                    var nextItemsUrl: String? = null
+                    var itemPages = 0
+                    while (itemPages < MAX_PLAYLIST_ITEM_PAGES && isActive) {
+                        val page = apiClient.getPlaylistItemsPage(
+                            playlistId = playlist.id,
+                            nextUrl = nextItemsUrl,
+                            limit = 100
+                        ).getOrNull() ?: break
+                        page.items.forEach { track ->
+                            freshCatalog.putIfAbsent(track.uri, track)
+                        }
+                        nextItemsUrl = page.nextUrl
+                        itemPages++
+                        if (nextItemsUrl == null) break
+                        delay(35L)
+                    }
+                    if ((idx + 1) % 3 == 0 || idx == uniquePlaylists.lastIndex) {
+                        mergeAndEmitProgress(freshCatalog, freshSavedAlbumTrackUris, freshSavedAlbumIds, likedSavedMap)
+                    }
                 }
             }
 
             // Replace catalog cleanly with the complete synced library & persist cache
-            if (freshCatalog.isNotEmpty()) {
-                rawCatalogTracks.clear()
+            val anyEndpointSucceeded = savedAlbumsFetchSucceeded ||
+                likedSongsFetchSucceeded ||
+                followedArtistsFetchSucceeded ||
+                playlistsFetchSucceeded
+            if (freshCatalog.isNotEmpty() && anyEndpointSucceeded) {
+                if (!savedAlbumsFetchComplete) {
+                    previousSavedAlbumTracks.forEach { cachedTrack ->
+                        freshCatalog.putIfAbsent(cachedTrack.uri, cachedTrack)
+                    }
+                }
+                if (savedAlbumsFetchComplete && likedSongsFetchComplete && playlistsFetchSucceeded) {
+                    rawCatalogTracks.clear()
+                }
                 rawCatalogTracks.putAll(freshCatalog)
                 savedAlbumTrackUris.clear()
                 savedAlbumTrackUris.addAll(freshSavedAlbumTrackUris)
                 savedAlbumIds.clear()
                 savedAlbumIds.addAll(freshSavedAlbumIds)
-                // Preserve authoritative Spotify Liked Songs status
-                val authoritativeSaved = HashMap<String, Boolean>()
-                freshCatalog.keys.forEach { uri ->
-                    authoritativeSaved[uri] = likedSavedMap[uri] == true
-                }
                 _uiState.update { st ->
-                    st.copy(savedLibraryStatus = st.savedLibraryStatus + albumSavedMap + authoritativeSaved)
+                    val nextSavedStatus = if (likedSongsFetchComplete) {
+                        val authoritativeSaved = HashMap<String, Boolean>()
+                        rawCatalogTracks.keys.forEach { uri ->
+                            authoritativeSaved[uri] = likedSavedMap[uri] == true
+                        }
+                        st.savedLibraryStatus + albumSavedMap + authoritativeSaved
+                    } else {
+                        st.savedLibraryStatus + albumSavedMap + likedSavedMap
+                    }
+                    st.copy(savedLibraryStatus = nextSavedStatus)
                 }
                 rebuildUnifiedTrackEntities()
                 libraryCache.save(_spotifyTracks.value)
@@ -702,7 +892,12 @@ class SpotifyController(
                     isLoadingLibrary = false,
                     syncProgressLabel = null,
                     syncProcessed = 0,
-                    syncTotal = 0
+                    syncTotal = 0,
+                    libraryError = if (!savedAlbumsFetchSucceeded && savedAlbumsError != null) {
+                        savedAlbumsError
+                    } else {
+                        null
+                    }
                 )
             }
         }
@@ -890,43 +1085,98 @@ class SpotifyController(
     }
 
     /**
-     * Loads a full, authentic Spotify Home experience:
-     * - Top 2x4 Quick Picks grid (Liked Songs + recent playlists/albums)
-     * - Jump Back In (recently played playlists & albums)
-     * - Made For You (Spotify mixes + "This Is [Top Artist]" official playlists)
-     * - Popular Radio & Mixes ("[Top Artist] Radio" official playlists)
-     * - Your Favorite Artists (short + medium term top artists + followed artists)
-     * - New Releases For You (fresh drops from top/followed artists + global new releases)
-     * - More Like [Top Artist] (genre-matched artists & albums)
-     * - On Repeat (short-term top tracks) & Recently Played tracks
-     * - Recently Saved Albums
+     * Loads a full, authentic Spotify Home experience using two-phase progressive streaming:
+     * - Phase 1 (fast core): fetches Recently Played, Top Tracks, and Top Artists in parallel with
+     *   timeouts and immediately renders Quick Picks, Jump Back In, Made For You, Favorite Artists,
+     *   On Repeat, Recently Played, and From Your Library.
+     * - Phase 2 (gentle paced enrichment): streams in external recent playlists, fresh artist
+     *   releases, "This Is" / "Radio" mixes, and "More like [Artist]" shelves in small paced batches
+     *   so Spotify's rate limit is never tripped.
      */
     fun loadHomeFeed(force: Boolean = false) {
         if (!_uiState.value.session.isAuthenticated) return
         val existing = _uiState.value.homeFeed
-        if (!force && (existing.isLoading || (existing.hasLoaded && !existing.isEmpty))) return
+        val now = System.currentTimeMillis()
+        val effectiveLastRefresh = maxOf(lastHomeFeedRefreshedMs, libraryCache.lastHomeFeedSyncMs())
+        val isWithinRefreshWindow = effectiveLastRefresh > 0L &&
+            (now - effectiveLastRefresh) in 0L until HOME_AUTO_REFRESH_INTERVAL_MS
+        if (!force && (homeFeedJob?.isActive == true || (existing.hasLoaded && !existing.isEmpty && isWithinRefreshWindow))) {
+            return
+        }
 
         homeFeedJob?.cancel()
+        val requestId = ++homeFeedRequestSeq
         homeFeedJob = scope.launch {
+            if (!force && !existing.hasLoaded && isWithinRefreshWindow) {
+                val diskCached = libraryCache.loadHomeFeed()
+                if (diskCached != null) {
+                    lastHomeFeedRefreshedMs = libraryCache.lastHomeFeedSyncMs()
+                    _uiState.update { st -> st.copy(homeFeed = diskCached) }
+                    return@launch
+                }
+            }
+            // Seed immediate local library snapshot if Home is currently empty so the screen never sits blank
+            val initialSnapshot = _uiState.value
+            val seededQuickPicks = if (initialSnapshot.homeFeed.quickPicks.isEmpty()) {
+                buildQuickPicks(
+                    snapshot = initialSnapshot,
+                    recentPlaylists = emptyList(),
+                    recentAlbums = emptyList(),
+                    topArtists = initialSnapshot.followedArtists
+                )
+            } else {
+                initialSnapshot.homeFeed.quickPicks
+            }
+            val seededSavedAlbums = initialSnapshot.homeFeed.recentlySavedAlbums.ifEmpty {
+                initialSnapshot.savedAlbums.take(12)
+            }
+            val seededMadeForYou = initialSnapshot.homeFeed.madeForYouPlaylists.ifEmpty {
+                deriveLocalMadeForYou(initialSnapshot.playlists)
+            }
             _uiState.update { st ->
-                st.copy(homeFeed = st.homeFeed.copy(isLoading = true, errorMessage = null))
+                st.copy(
+                    homeFeed = st.homeFeed.copy(
+                        quickPicks = seededQuickPicks,
+                        madeForYouPlaylists = seededMadeForYou,
+                        recentlySavedAlbums = seededSavedAlbums,
+                        isLoading = true,
+                        errorMessage = null
+                    )
+                )
             }
 
             try {
-                val (recentRes, topTracksShortRes, topArtistsShortRes, topArtistsMedRes, browseNewRes) = coroutineScope {
-                    val dRecent = async { apiClient.getRecentlyPlayedWithContexts(limit = 30) }
-                    val dTopTracks = async { apiClient.getUserTopTracks(limit = 15, timeRange = "short_term") }
-                    val dTopArtistsShort = async { apiClient.getUserTopArtists(limit = 12, timeRange = "short_term") }
-                    val dTopArtistsMed = async { apiClient.getUserTopArtists(limit = 12, timeRange = "medium_term") }
-                    val dNewReleases = async { apiClient.getNewReleases(limit = 10) }
-                    HomeFetchBundle(
-                        recent = dRecent.await(),
-                        topTracksShort = dTopTracks.await(),
-                        topArtistsShort = dTopArtistsShort.await(),
-                        topArtistsMed = dTopArtistsMed.await(),
-                        browseNew = dNewReleases.await()
+                // Phase 1: Fast Core endpoints (4 lightweight calls with per-call timeout)
+                val (recentRes, topTracksShortRes, topArtistsShortRes, topArtistsMedRes) = supervisorScope {
+                    val dRecent = async {
+                        withTimeoutOrNull(HOME_CORE_TIMEOUT_MS) {
+                            apiClient.getRecentlyPlayedWithContexts(limit = 30)
+                        } ?: Result.failure(IllegalStateException("Timed out loading recently played."))
+                    }
+                    val dTopTracks = async {
+                        withTimeoutOrNull(HOME_CORE_TIMEOUT_MS) {
+                            apiClient.getUserTopTracks(limit = 15, timeRange = "short_term")
+                        } ?: Result.failure(IllegalStateException("Timed out loading top tracks."))
+                    }
+                    val dTopArtistsShort = async {
+                        withTimeoutOrNull(HOME_CORE_TIMEOUT_MS) {
+                            apiClient.getUserTopArtists(limit = 12, timeRange = "short_term")
+                        } ?: Result.failure(IllegalStateException("Timed out loading top artists."))
+                    }
+                    val dTopArtistsMed = async {
+                        withTimeoutOrNull(HOME_CORE_TIMEOUT_MS) {
+                            apiClient.getUserTopArtists(limit = 12, timeRange = "medium_term")
+                        } ?: Result.failure(IllegalStateException("Timed out loading medium-term artists."))
+                    }
+                    Quad(
+                        dRecent.await(),
+                        dTopTracks.await(),
+                        dTopArtistsShort.await(),
+                        dTopArtistsMed.await()
                     )
                 }
+
+                if (requestId != homeFeedRequestSeq || !isActive) return@launch
 
                 val recentPayload = recentRes.getOrNull() ?: SpotifyRecentlyPlayedResponse()
                 val recentTracks = recentPayload.tracks
@@ -934,17 +1184,18 @@ class SpotifyController(
 
                 var topTracks = topTracksShortRes.getOrNull().orEmpty()
                 if (topTracks.size < 6) {
-                    val medTracks = apiClient.getUserTopTracks(limit = 15, timeRange = "medium_term").getOrNull().orEmpty()
+                    val medTracks = withTimeoutOrNull(HOME_ENRICH_TIMEOUT_MS) {
+                        apiClient.getUserTopTracks(limit = 15, timeRange = "medium_term").getOrNull()
+                    }.orEmpty()
                     topTracks = (topTracks + medTracks).distinctBy { it.uri }
                 }
 
                 val topArtistsShort = topArtistsShortRes.getOrNull().orEmpty()
                 val topArtistsMed = topArtistsMedRes.getOrNull().orEmpty()
+                val snapshot = _uiState.value
                 val mergedTopArtists = (topArtistsShort + topArtistsMed)
                     .distinctBy { it.id }
-                    .ifEmpty { _uiState.value.followedArtists.take(15) }
-
-                val browseNew = browseNewRes.getOrNull().orEmpty()
+                    .ifEmpty { snapshot.followedArtists.take(15) }
 
                 val needsReconnect = listOf(recentRes, topTracksShortRes, topArtistsShortRes).any { res ->
                     val msg = res.exceptionOrNull()?.message.orEmpty()
@@ -953,270 +1204,43 @@ class SpotifyController(
                         msg.contains("Forbidden", ignoreCase = true)
                 }
 
-                val snapshot = _uiState.value
                 val syncedPlaylists = snapshot.playlists
                 val syncedPlaylistsById = syncedPlaylists.associateBy { it.id }
                 val savedAlbums = snapshot.savedAlbums
                 val savedAlbumsById = savedAlbums.associateBy { it.id }
 
-                // Resolve recently-played playlist context URIs (matching synced playlists first, then fetching up to 3 external ones)
-                val recentPlaylistIds = recentContextUris.mapNotNull { SpotifyApiClient.extractPlaylistIdFromUri(it) }.distinct()
-                val missingPlaylistIds = recentPlaylistIds.filter { it !in syncedPlaylistsById }.take(3)
-                val fetchedRecentPlaylists = coroutineScope {
-                    missingPlaylistIds.map { plId ->
-                        async { apiClient.getPlaylistSummary(plId).getOrNull() }
-                    }.mapNotNull { it.await() }
-                }
-                val resolvedPlaylistsById = syncedPlaylistsById + fetchedRecentPlaylists.associateBy { it.id }
-                val recentPlaylists = recentPlaylistIds.mapNotNull { resolvedPlaylistsById[it] }
+                val recentPlaylistIds = recentContextUris
+                    .mapNotNull { SpotifyApiClient.extractPlaylistIdFromUri(it) }
+                    .distinct()
+                val initialRecentPlaylists = recentPlaylistIds.mapNotNull { syncedPlaylistsById[it] }
+                val recentAlbums = extractRecentAlbums(recentTracks, savedAlbumsById)
 
-                // Extract recently played albums directly from recent tracks (preserving most-recent-first order)
-                val recentAlbums = recentTracks
-                    .mapNotNull { track ->
-                        val albumId = track.albumId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                        savedAlbumsById[albumId] ?: SpotifyAlbumItem(
-                            id = albumId,
-                            uri = "spotify:album:$albumId",
-                            name = track.albumName.ifBlank { track.name },
-                            artists = track.albumArtist?.takeIf { it.isNotBlank() } ?: track.artists,
-                            imageUrl = track.albumArtUrl,
-                            releaseYear = track.releaseYear?.toString(),
-                            totalTracks = 0
-                        )
-                    }
-                    .distinctBy { it.id }
+                val quickPicks = buildQuickPicks(
+                    snapshot = snapshot,
+                    recentPlaylists = initialRecentPlaylists,
+                    recentAlbums = recentAlbums,
+                    topArtists = mergedTopArtists
+                )
+                val jumpBackIn = buildJumpBackIn(
+                    recentPlaylists = initialRecentPlaylists,
+                    recentAlbums = recentAlbums,
+                    savedAlbums = savedAlbums
+                )
+                val localMadeForYou = deriveLocalMadeForYou(syncedPlaylists)
+                val initialMadeForYou = localMadeForYou.ifEmpty { syncedPlaylists.take(8) }
 
-                // Build authentic Spotify 2x4 Quick Picks Grid (up to 8 shortcuts)
-                val quickPicks = buildList {
-                    val seenKeys = mutableSetOf<String>()
-                    if (snapshot.likedSongs.isNotEmpty() || snapshot.likedSongsTotal > 0) {
-                        add(
-                            SpotifyQuickPickItem(
-                                id = "qp_liked_songs",
-                                title = "Liked Songs",
-                                imageUrl = snapshot.likedSongs.firstOrNull()?.albumArtUrl,
-                                kind = SpotifyQuickPickKind.LIKED_SONGS
-                            )
-                        )
-                    }
-                    // Interleave recently played playlists and albums
-                    val maxInterleave = maxOf(recentPlaylists.size, recentAlbums.size)
-                    for (i in 0 until maxInterleave) {
-                        if (size >= 8) break
-                        recentPlaylists.getOrNull(i)?.let { pl ->
-                            if (seenKeys.add("pl:${pl.id}")) {
-                                add(
-                                    SpotifyQuickPickItem(
-                                        id = "qp_pl_${pl.id}",
-                                        title = pl.name,
-                                        imageUrl = pl.imageUrl,
-                                        kind = SpotifyQuickPickKind.PLAYLIST,
-                                        playlist = pl
-                                    )
-                                )
-                            }
-                        }
-                        if (size >= 8) break
-                        recentAlbums.getOrNull(i)?.let { alb ->
-                            if (seenKeys.add("alb:${alb.id}")) {
-                                add(
-                                    SpotifyQuickPickItem(
-                                        id = "qp_alb_${alb.id}",
-                                        title = alb.name,
-                                        imageUrl = alb.imageUrl,
-                                        kind = SpotifyQuickPickKind.ALBUM,
-                                        album = alb
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    // Fill remaining slots with top user playlists & saved albums
-                    syncedPlaylists.forEach { pl ->
-                        if (size < 8 && seenKeys.add("pl:${pl.id}")) {
-                            add(
-                                SpotifyQuickPickItem(
-                                    id = "qp_pl_${pl.id}",
-                                    title = pl.name,
-                                    imageUrl = pl.imageUrl,
-                                    kind = SpotifyQuickPickKind.PLAYLIST,
-                                    playlist = pl
-                                )
-                            )
-                        }
-                    }
-                    savedAlbums.forEach { alb ->
-                        if (size < 8 && seenKeys.add("alb:${alb.id}")) {
-                            add(
-                                SpotifyQuickPickItem(
-                                    id = "qp_alb_${alb.id}",
-                                    title = alb.name,
-                                    imageUrl = alb.imageUrl,
-                                    kind = SpotifyQuickPickKind.ALBUM,
-                                    album = alb
-                                )
-                            )
-                        }
-                    }
-                    mergedTopArtists.forEach { artist ->
-                        if (size < 8 && seenKeys.add("art:${artist.id}")) {
-                            add(
-                                SpotifyQuickPickItem(
-                                    id = "qp_art_${artist.id}",
-                                    title = artist.name,
-                                    imageUrl = artist.imageUrl,
-                                    kind = SpotifyQuickPickKind.ARTIST,
-                                    artist = artist
-                                )
-                            )
-                        }
-                    }
-                }
-
-                // Build authentic Jump Back In horizontal carousel (recently played playlists + albums + saved albums)
-                val jumpBackIn = buildList {
-                    val seen = mutableSetOf<String>()
-                    recentPlaylists.forEach { pl ->
-                        if (seen.add("pl:${pl.id}")) {
-                            add(
-                                SpotifyJumpBackInItem(
-                                    id = "jbi_pl_${pl.id}",
-                                    title = pl.name,
-                                    subtitle = "Playlist • ${pl.ownerName.ifBlank { "Spotify" }}",
-                                    imageUrl = pl.imageUrl,
-                                    playlist = pl
-                                )
-                            )
-                        }
-                    }
-                    recentAlbums.forEach { alb ->
-                        if (seen.add("alb:${alb.id}")) {
-                            add(
-                                SpotifyJumpBackInItem(
-                                    id = "jbi_alb_${alb.id}",
-                                    title = alb.name,
-                                    subtitle = alb.artists,
-                                    imageUrl = alb.imageUrl,
-                                    album = alb
-                                )
-                            )
-                        }
-                    }
-                    if (size < 6) {
-                        savedAlbums.take(8).forEach { alb ->
-                            if (seen.add("alb:${alb.id}")) {
-                                add(
-                                    SpotifyJumpBackInItem(
-                                        id = "jbi_saved_${alb.id}",
-                                        title = alb.name,
-                                        subtitle = alb.artists,
-                                        imageUrl = alb.imageUrl,
-                                        album = alb
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }.take(14)
-
-                // Derive Made For You mixes from synced Spotify playlists
-                val localMadeForYou = syncedPlaylists.filter { pl ->
-                    pl.ownerName.equals("Spotify", ignoreCase = true) ||
-                        MADE_FOR_YOU_KEYWORDS.any { kw -> pl.name.contains(kw, ignoreCase = true) }
-                }
-
-                // Fetch enrichment in parallel:
-                // 1) Fresh releases from top/followed artists (first page of 4 releases each)
-                // 2) Official Spotify "This Is [Artist]" and "[Artist] Radio" playlists for top artists
-                // 3) "More like [Top Artist]" genre-matched artists & albums (up to 2 shelves)
-                val releaseSeeds = (mergedTopArtists + snapshot.followedArtists).distinctBy { it.id }.take(6)
-                val radioSeeds = mergedTopArtists.take(4)
-                val moreLikeSeeds = mergedTopArtists.filter { it.genres.isNotEmpty() }.take(2)
-
-                val (artistFreshReleases, thisIsPlaylists, radioPlaylists, moreLikeShelves) = coroutineScope {
-                    val dReleases = releaseSeeds.map { artist ->
-                        async {
-                            apiClient.getArtistAlbums(
-                                artistId = artist.id,
-                                limit = 4,
-                                maxPages = 1,
-                                includeGroups = "album,single"
-                            ).getOrNull().orEmpty()
-                        }
-                    }
-                    val dThisIs = radioSeeds.take(3).map { artist ->
-                        async {
-                            apiClient.searchPlaylists("This Is ${artist.name}", limit = 3).getOrNull().orEmpty()
-                                .firstOrNull { pl ->
-                                    pl.name.contains("This Is", ignoreCase = true) &&
-                                        pl.name.contains(artist.name, ignoreCase = true)
-                                }
-                        }
-                    }
-                    val dRadios = radioSeeds.map { artist ->
-                        async {
-                            apiClient.searchPlaylists("${artist.name} Radio", limit = 4).getOrNull().orEmpty()
-                                .firstOrNull { pl ->
-                                    pl.name.contains("Radio", ignoreCase = true) &&
-                                        (pl.ownerName.equals("Spotify", ignoreCase = true) ||
-                                            pl.name.contains(artist.name, ignoreCase = true))
-                                }
-                        }
-                    }
-                    val dMoreLike = moreLikeSeeds.map { seed ->
-                        async {
-                            val primaryGenre = seed.genres.first()
-                            val pair = apiClient.searchSimilarByGenre(primaryGenre, limit = 8).getOrNull()
-                            if (pair != null) {
-                                val similarArtists = pair.first.filterNot { it.id == seed.id }.take(8)
-                                val similarAlbums = pair.second
-                                    .filterNot { it.artists.equals(seed.name, ignoreCase = true) }
-                                    .take(8)
-                                SpotifyBecauseYouListenShelf(
-                                    seedArtistName = seed.name,
-                                    seedArtistImageUrl = seed.imageUrl,
-                                    artists = similarArtists,
-                                    albums = similarAlbums
-                                )
-                            } else {
-                                null
-                            }
-                        }
-                    }
-                    Quad(
-                        dReleases.flatMap { it.await() },
-                        dThisIs.mapNotNull { it.await() },
-                        dRadios.mapNotNull { it.await() },
-                        dMoreLike.mapNotNull { it.await() }.filterNot { it.isEmpty }
-                    )
-                }
-
-                val madeForYouFinal = (localMadeForYou + thisIsPlaylists)
-                    .distinctBy { it.id }
-                    .ifEmpty { syncedPlaylists.take(8) }
-                val madeForYouIds = madeForYouFinal.map { it.id }.toSet()
-                val radioFinal = radioPlaylists
-                    .distinctBy { it.id }
-                    .filterNot { it.id in madeForYouIds }
-
-                val combinedReleases = (artistFreshReleases + browseNew)
-                    .distinctBy { "${it.name.trim().lowercase()}::${it.artists.trim().lowercase()}" }
-                    .sortedByDescending { it.releaseDate ?: it.releaseYear.orEmpty() }
-                    .take(18)
-
+                // Immediately publish Phase 1 so Spotify Home appears right away!
                 _uiState.update { st ->
+                    val prev = st.homeFeed
                     st.copy(
-                        homeFeed = SpotifyHomeFeed(
-                            quickPicks = quickPicks,
-                            jumpBackIn = jumpBackIn,
-                            recentlyPlayedTracks = recentTracks,
-                            topTracks = topTracks,
-                            topArtists = mergedTopArtists,
-                            madeForYouPlaylists = madeForYouFinal,
-                            radioAndMixPlaylists = radioFinal,
-                            newReleases = combinedReleases,
-                            moreLikeShelves = moreLikeShelves,
-                            recentlySavedAlbums = savedAlbums.take(12),
+                        homeFeed = prev.copy(
+                            quickPicks = quickPicks.ifEmpty { prev.quickPicks },
+                            jumpBackIn = jumpBackIn.ifEmpty { prev.jumpBackIn },
+                            recentlyPlayedTracks = recentTracks.ifEmpty { prev.recentlyPlayedTracks },
+                            topTracks = topTracks.ifEmpty { prev.topTracks },
+                            topArtists = mergedTopArtists.ifEmpty { prev.topArtists },
+                            madeForYouPlaylists = initialMadeForYou.ifEmpty { prev.madeForYouPlaylists },
+                            recentlySavedAlbums = savedAlbums.take(12).ifEmpty { prev.recentlySavedAlbums },
                             isLoading = false,
                             hasLoaded = true,
                             needsScopeReconnect = needsReconnect,
@@ -1224,153 +1248,644 @@ class SpotifyController(
                         )
                     )
                 }
+                val phase1Feed = _uiState.value.homeFeed
+                if (!phase1Feed.isEmpty) {
+                    lastHomeFeedRefreshedMs = System.currentTimeMillis()
+                    libraryCache.saveHomeFeed(phase1Feed)
+                }
 
-                val urisToCheck = buildList {
+                // Hydrate like/follow badges for Phase 1 items immediately
+                val coreUris = buildList {
                     recentTracks.forEach { add(it.uri) }
                     topTracks.forEach { add(it.uri) }
                     mergedTopArtists.forEach { add(it.uri) }
-                    combinedReleases.forEach { add(it.uri) }
-                }
-                if (urisToCheck.isNotEmpty()) {
-                    apiClient.checkLibraryContains(urisToCheck).onSuccess { statusMap ->
-                        _uiState.update { st ->
-                            st.copy(savedLibraryStatus = st.savedLibraryStatus + statusMap)
-                        }
+                }.distinct()
+                if (coreUris.isNotEmpty() && isActive) {
+                    withTimeoutOrNull(HOME_ENRICH_TIMEOUT_MS) {
+                        apiClient.checkLibraryContains(coreUris)
+                    }?.onSuccess { statusMap ->
+                        _uiState.update { st -> st.copy(savedLibraryStatus = st.savedLibraryStatus + statusMap) }
                     }
                 }
-            } catch (e: Exception) {
-                _uiState.update { st ->
-                    st.copy(
-                        homeFeed = st.homeFeed.copy(
-                            isLoading = false,
-                            hasLoaded = true,
-                            errorMessage = e.localizedMessage ?: "Could not load Spotify Home."
+
+                // Phase 2: Gentle paced enrichment (max 2 concurrent requests per step to avoid HTTP 429)
+                val missingPlaylistIds = recentPlaylistIds.filter { it !in syncedPlaylistsById }.take(2)
+                if (missingPlaylistIds.isNotEmpty() && requestId == homeFeedRequestSeq && isActive) {
+                    val fetchedRecentPlaylists = supervisorScope {
+                        missingPlaylistIds.map { plId ->
+                            async {
+                                withTimeoutOrNull(HOME_ENRICH_TIMEOUT_MS) {
+                                    apiClient.getPlaylistSummary(plId).getOrNull()
+                                }
+                            }
+                        }.mapNotNull { it.await() }
+                    }
+                    if (fetchedRecentPlaylists.isNotEmpty() && requestId == homeFeedRequestSeq && isActive) {
+                        val resolvedById = syncedPlaylistsById + fetchedRecentPlaylists.associateBy { it.id }
+                        val fullRecentPlaylists = recentPlaylistIds.mapNotNull { resolvedById[it] }
+                        val latestSnap = _uiState.value
+                        val enrichedQuickPicks = buildQuickPicks(
+                            snapshot = latestSnap,
+                            recentPlaylists = fullRecentPlaylists,
+                            recentAlbums = recentAlbums,
+                            topArtists = mergedTopArtists
                         )
-                    )
+                        val enrichedJumpBackIn = buildJumpBackIn(
+                            recentPlaylists = fullRecentPlaylists,
+                            recentAlbums = recentAlbums,
+                            savedAlbums = latestSnap.savedAlbums
+                        )
+                        _uiState.update { st ->
+                            st.copy(
+                                homeFeed = st.homeFeed.copy(
+                                    quickPicks = enrichedQuickPicks.ifEmpty { st.homeFeed.quickPicks },
+                                    jumpBackIn = enrichedJumpBackIn.ifEmpty { st.homeFeed.jumpBackIn }
+                                )
+                            )
+                        }
+                    }
+                    delay(HOME_ENRICH_PACING_MS)
+                }
+
+                // Step 2b: Fresh releases from up to 4 top/followed artists (2 at a time)
+                val releaseSeeds = (mergedTopArtists + _uiState.value.followedArtists).distinctBy { it.id }.take(4)
+                val collectedReleases = mutableListOf<SpotifyAlbumItem>()
+                for (batch in releaseSeeds.chunked(2)) {
+                    if (requestId != homeFeedRequestSeq || !isActive) return@launch
+                    val batchReleases = supervisorScope {
+                        batch.map { artist ->
+                            async {
+                                withTimeoutOrNull(HOME_ENRICH_TIMEOUT_MS) {
+                                    apiClient.getArtistAlbums(
+                                        artistId = artist.id,
+                                        limit = 6,
+                                        maxPages = 1,
+                                        includeGroups = "album,single"
+                                    ).getOrNull()
+                                }.orEmpty()
+                            }
+                        }.flatMap { it.await() }
+                    }
+                    collectedReleases.addAll(batchReleases)
+                    delay(HOME_ENRICH_PACING_MS)
+                }
+                val browseNew = if (collectedReleases.size < 6 && requestId == homeFeedRequestSeq && isActive) {
+                    withTimeoutOrNull(5_000L) { apiClient.getNewReleases(limit = 10).getOrNull() }.orEmpty()
+                } else {
+                    emptyList()
+                }
+                val combinedReleases = (collectedReleases + browseNew)
+                    .distinctBy { "${it.name.trim().lowercase()}::${it.artists.trim().lowercase()}" }
+                    .sortedByDescending { it.releaseDate ?: it.releaseYear.orEmpty() }
+                    .take(18)
+                if (combinedReleases.isNotEmpty() && requestId == homeFeedRequestSeq && isActive) {
+                    _uiState.update { st ->
+                        st.copy(homeFeed = st.homeFeed.copy(newReleases = combinedReleases))
+                    }
+                }
+
+                // Step 2c: Official "This Is [Artist]" and "[Artist] Radio" playlists (paced 2 at a time)
+                val radioSeeds = mergedTopArtists.take(3)
+                val thisIsPlaylists = mutableListOf<SpotifyPlaylistItem>()
+                val radioPlaylists = mutableListOf<SpotifyPlaylistItem>()
+                for (artist in radioSeeds) {
+                    if (requestId != homeFeedRequestSeq || !isActive) return@launch
+                    val (thisIs, radio) = supervisorScope {
+                        val dThisIs = async {
+                            withTimeoutOrNull(HOME_ENRICH_TIMEOUT_MS) {
+                                apiClient.searchPlaylists("This Is ${artist.name}", limit = 3).getOrNull().orEmpty()
+                                    .firstOrNull { pl ->
+                                        pl.name.contains("This Is", ignoreCase = true) &&
+                                            pl.name.contains(artist.name, ignoreCase = true)
+                                    }
+                            }
+                        }
+                        val dRadio = async {
+                            withTimeoutOrNull(HOME_ENRICH_TIMEOUT_MS) {
+                                apiClient.searchPlaylists("${artist.name} Radio", limit = 4).getOrNull().orEmpty()
+                                    .firstOrNull { pl ->
+                                        pl.name.contains("Radio", ignoreCase = true) &&
+                                            (pl.ownerName.equals("Spotify", ignoreCase = true) ||
+                                                pl.name.contains(artist.name, ignoreCase = true))
+                                    }
+                            }
+                        }
+                        dThisIs.await() to dRadio.await()
+                    }
+                    if (thisIs != null) thisIsPlaylists.add(thisIs)
+                    if (radio != null) radioPlaylists.add(radio)
+                    delay(HOME_ENRICH_PACING_MS)
+                }
+
+                if ((thisIsPlaylists.isNotEmpty() || radioPlaylists.isNotEmpty()) &&
+                    requestId == homeFeedRequestSeq && isActive
+                ) {
+                    val latestPlaylists = _uiState.value.playlists
+                    val madeForYouFinal = (deriveLocalMadeForYou(latestPlaylists) + thisIsPlaylists)
+                        .distinctBy { it.id }
+                        .ifEmpty { latestPlaylists.take(8) }
+                    val madeForYouIds = madeForYouFinal.map { it.id }.toSet()
+                    val radioFinal = radioPlaylists
+                        .distinctBy { it.id }
+                        .filterNot { it.id in madeForYouIds }
+                    _uiState.update { st ->
+                        st.copy(
+                            homeFeed = st.homeFeed.copy(
+                                madeForYouPlaylists = madeForYouFinal.ifEmpty { st.homeFeed.madeForYouPlaylists },
+                                radioAndMixPlaylists = radioFinal.ifEmpty { st.homeFeed.radioAndMixPlaylists }
+                            )
+                        )
+                    }
+                }
+
+                // Step 2d: "More like [Top Artist]" genre-matched shelves (up to 2, sequential)
+                val moreLikeSeeds = mergedTopArtists.filter { it.genres.isNotEmpty() }.take(2)
+                val collectedMoreLike = mutableListOf<SpotifyBecauseYouListenShelf>()
+                for (seed in moreLikeSeeds) {
+                    if (requestId != homeFeedRequestSeq || !isActive) return@launch
+                    val primaryGenre = seed.genres.first()
+                    val pair = withTimeoutOrNull(HOME_ENRICH_TIMEOUT_MS) {
+                        apiClient.searchSimilarByGenre(primaryGenre, limit = 8).getOrNull()
+                    }
+                    if (pair != null) {
+                        val similarArtists = pair.first.filterNot { it.id == seed.id }.take(8)
+                        val similarAlbums = pair.second
+                            .filterNot { it.artists.equals(seed.name, ignoreCase = true) }
+                            .take(8)
+                        val shelf = SpotifyBecauseYouListenShelf(
+                            seedArtistName = seed.name,
+                            seedArtistImageUrl = seed.imageUrl,
+                            artists = similarArtists,
+                            albums = similarAlbums
+                        )
+                        if (!shelf.isEmpty) {
+                            collectedMoreLike.add(shelf)
+                            _uiState.update { st ->
+                                st.copy(homeFeed = st.homeFeed.copy(moreLikeShelves = collectedMoreLike.toList()))
+                            }
+                        }
+                    }
+                    delay(HOME_ENRICH_PACING_MS)
+                }
+
+                if (combinedReleases.isNotEmpty() && requestId == homeFeedRequestSeq && isActive) {
+                    withTimeoutOrNull(HOME_ENRICH_TIMEOUT_MS) {
+                        apiClient.checkLibraryContains(combinedReleases.map { it.uri })
+                    }?.onSuccess { statusMap ->
+                        _uiState.update { st -> st.copy(savedLibraryStatus = st.savedLibraryStatus + statusMap) }
+                    }
+                }
+                val finalFeed = _uiState.value.homeFeed
+                if (!finalFeed.isEmpty && requestId == homeFeedRequestSeq && isActive) {
+                    lastHomeFeedRefreshedMs = System.currentTimeMillis()
+                    libraryCache.saveHomeFeed(finalFeed)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (requestId == homeFeedRequestSeq) {
+                    _uiState.update { st ->
+                        st.copy(
+                            homeFeed = st.homeFeed.copy(
+                                isLoading = false,
+                                hasLoaded = true,
+                                errorMessage = if (st.homeFeed.isEmpty) {
+                                    e.localizedMessage ?: "Could not load Spotify Home."
+                                } else {
+                                    null
+                                }
+                            )
+                        )
+                    }
+                }
+            } finally {
+                if (requestId == homeFeedRequestSeq) {
+                    _uiState.update { st ->
+                        if (st.homeFeed.isLoading) {
+                            st.copy(homeFeed = st.homeFeed.copy(isLoading = false, hasLoaded = true))
+                        } else {
+                            st
+                        }
+                    }
                 }
             }
         }
     }
 
+    private fun extractRecentAlbums(
+        recentTracks: List<SpotifyTrackItem>,
+        savedAlbumsById: Map<String, SpotifyAlbumItem>
+    ): List<SpotifyAlbumItem> {
+        return recentTracks
+            .mapNotNull { track ->
+                val albumId = track.albumId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                savedAlbumsById[albumId] ?: SpotifyAlbumItem(
+                    id = albumId,
+                    uri = "spotify:album:$albumId",
+                    name = track.albumName.ifBlank { track.name },
+                    artists = track.albumArtist?.takeIf { it.isNotBlank() } ?: track.artists,
+                    imageUrl = track.albumArtUrl,
+                    releaseYear = track.releaseYear?.toString(),
+                    totalTracks = 0
+                )
+            }
+            .distinctBy { it.id }
+    }
+
+    private fun deriveLocalMadeForYou(syncedPlaylists: List<SpotifyPlaylistItem>): List<SpotifyPlaylistItem> {
+        return syncedPlaylists.filter { pl ->
+            pl.ownerName.equals("Spotify", ignoreCase = true) ||
+                MADE_FOR_YOU_KEYWORDS.any { kw -> pl.name.contains(kw, ignoreCase = true) }
+        }
+    }
+
+    private fun buildQuickPicks(
+        snapshot: SpotifyUiState,
+        recentPlaylists: List<SpotifyPlaylistItem>,
+        recentAlbums: List<SpotifyAlbumItem>,
+        topArtists: List<SpotifyArtistItem>
+    ): List<SpotifyQuickPickItem> = buildList {
+        val seenKeys = mutableSetOf<String>()
+        if (snapshot.likedSongs.isNotEmpty() || snapshot.likedSongsTotal > 0) {
+            add(
+                SpotifyQuickPickItem(
+                    id = "qp_liked_songs",
+                    title = "Liked Songs",
+                    imageUrl = snapshot.likedSongs.firstOrNull()?.albumArtUrl,
+                    kind = SpotifyQuickPickKind.LIKED_SONGS
+                )
+            )
+        }
+        val maxInterleave = maxOf(recentPlaylists.size, recentAlbums.size)
+        for (i in 0 until maxInterleave) {
+            if (size >= 8) break
+            recentPlaylists.getOrNull(i)?.let { pl ->
+                if (seenKeys.add("pl:${pl.id}")) {
+                    add(
+                        SpotifyQuickPickItem(
+                            id = "qp_pl_${pl.id}",
+                            title = pl.name,
+                            imageUrl = pl.imageUrl,
+                            kind = SpotifyQuickPickKind.PLAYLIST,
+                            playlist = pl
+                        )
+                    )
+                }
+            }
+            if (size >= 8) break
+            recentAlbums.getOrNull(i)?.let { alb ->
+                if (seenKeys.add("alb:${alb.id}")) {
+                    add(
+                        SpotifyQuickPickItem(
+                            id = "qp_alb_${alb.id}",
+                            title = alb.name,
+                            imageUrl = alb.imageUrl,
+                            kind = SpotifyQuickPickKind.ALBUM,
+                            album = alb
+                        )
+                    )
+                }
+            }
+        }
+        snapshot.playlists.forEach { pl ->
+            if (size < 8 && seenKeys.add("pl:${pl.id}")) {
+                add(
+                    SpotifyQuickPickItem(
+                        id = "qp_pl_${pl.id}",
+                        title = pl.name,
+                        imageUrl = pl.imageUrl,
+                        kind = SpotifyQuickPickKind.PLAYLIST,
+                        playlist = pl
+                    )
+                )
+            }
+        }
+        snapshot.savedAlbums.forEach { alb ->
+            if (size < 8 && seenKeys.add("alb:${alb.id}")) {
+                add(
+                    SpotifyQuickPickItem(
+                        id = "qp_alb_${alb.id}",
+                        title = alb.name,
+                        imageUrl = alb.imageUrl,
+                        kind = SpotifyQuickPickKind.ALBUM,
+                        album = alb
+                    )
+                )
+            }
+        }
+        topArtists.forEach { artist ->
+            if (size < 8 && seenKeys.add("art:${artist.id}")) {
+                add(
+                    SpotifyQuickPickItem(
+                        id = "qp_art_${artist.id}",
+                        title = artist.name,
+                        imageUrl = artist.imageUrl,
+                        kind = SpotifyQuickPickKind.ARTIST,
+                        artist = artist
+                    )
+                )
+            }
+        }
+    }
+
+    private fun buildJumpBackIn(
+        recentPlaylists: List<SpotifyPlaylistItem>,
+        recentAlbums: List<SpotifyAlbumItem>,
+        savedAlbums: List<SpotifyAlbumItem>
+    ): List<SpotifyJumpBackInItem> = buildList {
+        val seen = mutableSetOf<String>()
+        recentPlaylists.forEach { pl ->
+            if (seen.add("pl:${pl.id}")) {
+                add(
+                    SpotifyJumpBackInItem(
+                        id = "jbi_pl_${pl.id}",
+                        title = pl.name,
+                        subtitle = "Playlist • ${pl.ownerName.ifBlank { "Spotify" }}",
+                        imageUrl = pl.imageUrl,
+                        playlist = pl
+                    )
+                )
+            }
+        }
+        recentAlbums.forEach { alb ->
+            if (seen.add("alb:${alb.id}")) {
+                add(
+                    SpotifyJumpBackInItem(
+                        id = "jbi_alb_${alb.id}",
+                        title = alb.name,
+                        subtitle = alb.artists,
+                        imageUrl = alb.imageUrl,
+                        album = alb
+                    )
+                )
+            }
+        }
+        if (size < 6) {
+            savedAlbums.take(8).forEach { alb ->
+                if (seen.add("alb:${alb.id}")) {
+                    add(
+                        SpotifyJumpBackInItem(
+                            id = "jbi_saved_${alb.id}",
+                            title = alb.name,
+                            subtitle = alb.artists,
+                            imageUrl = alb.imageUrl,
+                            album = alb
+                        )
+                    )
+                }
+            }
+        }
+    }.take(14)
+
     /**
      * Opens a full Spotify Artist page with profile details, Top Songs, Follow status,
      * and the artist's ENTIRE paginated discography (all studio albums, singles/EPs, and compilations),
-     * streaming pages progressively into UI state as they arrive.
+     * streaming each section independently into UI state with safe cancellation and rate-limit pacing.
      */
     fun openArtistPage(artist: SpotifyArtistItem) {
         if (!_uiState.value.session.isAuthenticated) return
         detailLoadJob?.cancel()
+        val requestId = ++artistDetailRequestSeq
+        val localSavedArtistAlbums = _uiState.value.savedAlbums.filter { alb ->
+            alb.artists.contains(artist.name, ignoreCase = true)
+        }
         _uiState.update {
             it.copy(
                 selectedArtist = artist,
                 selectedArtistTopTracks = emptyList(),
-                selectedArtistAlbums = emptyList(),
+                selectedArtistAlbums = localSavedArtistAlbums,
                 isLoadingDetail = true,
                 isLoadingMoreArtistAlbums = true
             )
         }
         detailLoadJob = scope.launch {
-            val (profile, topTracks, firstAlbumsPage, followMap) = coroutineScope {
-                val dProfile = async {
-                    if (artist.followers > 0 && artist.genres.isNotEmpty() && !artist.imageUrl.isNullOrBlank()) {
-                        artist
-                    } else {
-                        apiClient.getArtist(artist.id).getOrNull() ?: artist
+            try {
+                var firstAlbumsPage: SpotifyPageResult<SpotifyAlbumItem>? = null
+                var accumulatedAlbums: List<SpotifyAlbumItem> = localSavedArtistAlbums
+                var usedCombinedFallback = false
+
+                // Stream profile, top tracks, follow status, and page 1 of studio albums independently
+                // so no single slow/429 endpoint ever blocks the entire artist page.
+                supervisorScope {
+                    launch {
+                        val profile = if (artist.followers > 0 && artist.genres.isNotEmpty() && !artist.imageUrl.isNullOrBlank()) {
+                            artist
+                        } else {
+                            withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                                apiClient.getArtist(artist.id).getOrNull()
+                            } ?: artist
+                        }
+                        if (requestId == artistDetailRequestSeq && isActive) {
+                            _uiState.update { st -> st.copy(selectedArtist = profile) }
+                        }
+                    }
+
+                    launch {
+                        val followMap = withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                            apiClient.checkLibraryContains(listOf(artist.uri)).getOrNull()
+                        }.orEmpty()
+                        if (followMap.isNotEmpty() && requestId == artistDetailRequestSeq && isActive) {
+                            _uiState.update { st -> st.copy(savedLibraryStatus = st.savedLibraryStatus + followMap) }
+                        }
+                    }
+
+                    launch {
+                        val topTracks = withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                            apiClient.getArtistTopTracks(artist.id, artist.name).getOrNull()
+                        }.orEmpty()
+                        if (requestId == artistDetailRequestSeq && isActive) {
+                            _uiState.update { st ->
+                                st.copy(
+                                    selectedArtistTopTracks = topTracks,
+                                    isLoadingDetail = false
+                                )
+                            }
+                            if (topTracks.isNotEmpty()) {
+                                withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                                    apiClient.checkLibraryContains(topTracks.map { it.uri })
+                                }?.onSuccess { statusMap ->
+                                    if (requestId == artistDetailRequestSeq) {
+                                        _uiState.update { st ->
+                                            st.copy(savedLibraryStatus = st.savedLibraryStatus + statusMap)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    launch {
+                        var initialPage = withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                            apiClient.getArtistAlbumsPage(
+                                artistId = artist.id,
+                                includeGroups = "album",
+                                nextUrl = null,
+                                limit = 50
+                            ).getOrNull()
+                        }
+                        if (initialPage == null || initialPage.items.isEmpty()) {
+                            val combinedPage = withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                                apiClient.getArtistAlbumsPage(
+                                    artistId = artist.id,
+                                    includeGroups = "album,single,compilation",
+                                    nextUrl = null,
+                                    limit = 50
+                                ).getOrNull()
+                            }
+                            if (combinedPage != null && combinedPage.items.isNotEmpty()) {
+                                initialPage = combinedPage
+                                usedCombinedFallback = true
+                            }
+                        }
+                        // Fallback to catalog search if /artists/{id}/albums fails or is restricted
+                        if (initialPage == null || initialPage.items.isEmpty()) {
+                            val searchedAlbums = withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                                apiClient.searchArtistAlbumsFallback(artist.id, artist.name).getOrNull()
+                            }.orEmpty()
+                            if (searchedAlbums.isNotEmpty()) {
+                                initialPage = SpotifyPageResult(
+                                    items = searchedAlbums,
+                                    nextUrl = null,
+                                    total = searchedAlbums.size
+                                )
+                                usedCombinedFallback = true
+                            }
+                        }
+                        firstAlbumsPage = initialPage
+                        if (initialPage != null && requestId == artistDetailRequestSeq && isActive) {
+                            accumulatedAlbums = SpotifyApiClient.mergeAndDeduplicateArtistAlbums(
+                                accumulatedAlbums,
+                                initialPage.items
+                            )
+                            _uiState.update { st ->
+                                st.copy(
+                                    selectedArtistAlbums = accumulatedAlbums,
+                                    isLoadingDetail = false
+                                )
+                            }
+                        }
                     }
                 }
-                val dTop = async { apiClient.getArtistTopTracks(artist.id, artist.name).getOrNull().orEmpty() }
-                val dFirstAlbums = async {
-                    apiClient.getArtistAlbumsPage(
-                        artistId = artist.id,
-                        includeGroups = "album",
-                        nextUrl = null,
-                        limit = 50
-                    ).getOrNull()
+
+                if (requestId != artistDetailRequestSeq || !isActive) return@launch
+                _uiState.update { st -> st.copy(isLoadingDetail = false) }
+
+                // Paginate remaining pages of the first pass (either studio albums or combined fallback)
+                var nextFirstPassUrl = firstAlbumsPage?.nextUrl
+                val firstPassGroups = if (usedCombinedFallback) "album,single,compilation" else "album"
+                var pagesFetched = 1
+                while (nextFirstPassUrl != null &&
+                    pagesFetched < MAX_ARTIST_DISCOGRAPHY_PAGES &&
+                    requestId == artistDetailRequestSeq &&
+                    isActive
+                ) {
+                    if (pagesFetched >= 2) delay(ARTIST_PAGINATION_PACING_MS)
+                    val pageRes = withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                        apiClient.getArtistAlbumsPage(
+                            artistId = artist.id,
+                            includeGroups = firstPassGroups,
+                            nextUrl = nextFirstPassUrl,
+                            limit = 50
+                        ).getOrNull()
+                    } ?: break
+                    if (pageRes.items.isNotEmpty()) {
+                        accumulatedAlbums = SpotifyApiClient.mergeAndDeduplicateArtistAlbums(
+                            accumulatedAlbums,
+                            pageRes.items
+                        )
+                        if (requestId == artistDetailRequestSeq) {
+                            _uiState.update { st -> st.copy(selectedArtistAlbums = accumulatedAlbums) }
+                        }
+                    }
+                    nextFirstPassUrl = pageRes.nextUrl
+                    pagesFetched++
                 }
-                val dFollow = async { apiClient.checkLibraryContains(listOf(artist.uri)).getOrNull().orEmpty() }
-                Quad(dProfile.await(), dTop.await(), dFirstAlbums.await(), dFollow.await())
-            }
 
-            var accumulatedAlbums = SpotifyApiClient.mergeAndDeduplicateArtistAlbums(
-                emptyList(),
-                firstAlbumsPage?.items.orEmpty()
-            )
-            _uiState.update { st ->
-                st.copy(
-                    selectedArtist = profile,
-                    selectedArtistTopTracks = topTracks,
-                    selectedArtistAlbums = accumulatedAlbums,
-                    isLoadingDetail = false,
-                    isLoadingMoreArtistAlbums = true,
-                    savedLibraryStatus = st.savedLibraryStatus + followMap
-                )
-            }
-
-            // Check top tracks saved status right away
-            if (topTracks.isNotEmpty()) {
-                apiClient.checkLibraryContains(topTracks.map { it.uri }).onSuccess { statusMap ->
-                    _uiState.update { st -> st.copy(savedLibraryStatus = st.savedLibraryStatus + statusMap) }
+                // If Pass 1 was studio albums only, now paginate ALL Singles, EPs & Compilations
+                if (!usedCombinedFallback && requestId == artistDetailRequestSeq && isActive) {
+                    var nextExtraUrl: String? = null
+                    var extraPagesFetched = 0
+                    while (extraPagesFetched < MAX_ARTIST_DISCOGRAPHY_PAGES &&
+                        requestId == artistDetailRequestSeq &&
+                        isActive
+                    ) {
+                        if (extraPagesFetched >= 1) delay(ARTIST_PAGINATION_PACING_MS)
+                        val pageRes = withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                            apiClient.getArtistAlbumsPage(
+                                artistId = artist.id,
+                                includeGroups = "single,compilation",
+                                nextUrl = nextExtraUrl,
+                                limit = 50
+                            ).getOrNull()
+                        } ?: break
+                        if (pageRes.items.isNotEmpty()) {
+                            accumulatedAlbums = SpotifyApiClient.mergeAndDeduplicateArtistAlbums(
+                                accumulatedAlbums,
+                                pageRes.items
+                            )
+                            if (requestId == artistDetailRequestSeq) {
+                                _uiState.update { st -> st.copy(selectedArtistAlbums = accumulatedAlbums) }
+                            }
+                        }
+                        nextExtraUrl = pageRes.nextUrl
+                        extraPagesFetched++
+                        if (nextExtraUrl == null) break
+                    }
                 }
-            }
 
-            // Paginate remaining studio albums (up to 40 pages -> 400+ albums even on limit=10)
-            var nextAlbumUrl = firstAlbumsPage?.nextUrl
-            var albumPagesFetched = 1
-            while (nextAlbumUrl != null && albumPagesFetched < MAX_ARTIST_DISCOGRAPHY_PAGES && isActive) {
-                val pageRes = apiClient.getArtistAlbumsPage(
-                    artistId = artist.id,
-                    includeGroups = "album",
-                    nextUrl = nextAlbumUrl,
-                    limit = 50
-                ).getOrNull() ?: break
-                accumulatedAlbums = SpotifyApiClient.mergeAndDeduplicateArtistAlbums(
-                    accumulatedAlbums,
-                    pageRes.items
-                )
-                _uiState.update { st -> st.copy(selectedArtistAlbums = accumulatedAlbums) }
-                nextAlbumUrl = pageRes.nextUrl
-                albumPagesFetched++
-            }
-
-            // Now paginate ALL Singles, EPs & Compilations (up to 40 pages)
-            var nextExtraUrl: String? = null
-            var extraPagesFetched = 0
-            while (extraPagesFetched < MAX_ARTIST_DISCOGRAPHY_PAGES && isActive) {
-                val pageRes = apiClient.getArtistAlbumsPage(
-                    artistId = artist.id,
-                    includeGroups = "single,compilation",
-                    nextUrl = nextExtraUrl,
-                    limit = 50
-                ).getOrNull() ?: break
-                if (pageRes.items.isNotEmpty()) {
-                    accumulatedAlbums = SpotifyApiClient.mergeAndDeduplicateArtistAlbums(
-                        accumulatedAlbums,
-                        pageRes.items
-                    )
-                    _uiState.update { st -> st.copy(selectedArtistAlbums = accumulatedAlbums) }
-                }
-                nextExtraUrl = pageRes.nextUrl
-                extraPagesFetched++
-                if (nextExtraUrl == null) break
-            }
-
-            _uiState.update { st ->
-                st.copy(
-                    selectedArtistAlbums = accumulatedAlbums,
-                    isLoadingDetail = false,
-                    isLoadingMoreArtistAlbums = false
-                )
-            }
-
-            val albumUris = accumulatedAlbums.map { it.uri }.distinct()
-            if (albumUris.isNotEmpty() && isActive) {
-                apiClient.checkLibraryContains(albumUris).onSuccess { statusMap ->
+                if (requestId == artistDetailRequestSeq && isActive) {
                     _uiState.update { st ->
-                        st.copy(savedLibraryStatus = st.savedLibraryStatus + statusMap)
+                        st.copy(
+                            selectedArtistAlbums = accumulatedAlbums,
+                            isLoadingDetail = false,
+                            isLoadingMoreArtistAlbums = false
+                        )
+                    }
+
+                    val albumUris = accumulatedAlbums.map { it.uri }.distinct()
+                    if (albumUris.isNotEmpty()) {
+                        withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                            apiClient.checkLibraryContains(albumUris)
+                        }?.onSuccess { statusMap ->
+                            if (requestId == artistDetailRequestSeq) {
+                                _uiState.update { st ->
+                                    st.copy(savedLibraryStatus = st.savedLibraryStatus + statusMap)
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                if (requestId == artistDetailRequestSeq) {
+                    _uiState.update { st ->
+                        st.copy(
+                            isLoadingDetail = false,
+                            isLoadingMoreArtistAlbums = false
+                        )
                     }
                 }
             }
         }
+    }
+
+    private fun findCachedTracksForAlbum(album: SpotifyAlbumItem): List<SpotifyTrackItem> {
+        val targetAlbumName = album.name.trim()
+        val targetArtist = album.artists.substringBefore(",").trim()
+        return rawCatalogTracks.values
+            .filter { track ->
+                track.albumId == album.id ||
+                    (track.albumName.equals(targetAlbumName, ignoreCase = true) &&
+                        (targetArtist.isBlank() ||
+                            track.artists.contains(targetArtist, ignoreCase = true) ||
+                            track.albumArtist?.contains(targetArtist, ignoreCase = true) == true))
+            }
+            .distinctBy { it.uri }
+            .sortedWith(
+                compareBy<SpotifyTrackItem> { it.discNumber.takeIf { d -> d > 0 } ?: 1 }
+                    .thenBy { it.trackNumber.takeIf { n -> n > 0 } ?: Int.MAX_VALUE }
+            )
     }
 
     /**
@@ -1379,51 +1894,86 @@ class SpotifyController(
     fun openAlbumPage(album: SpotifyAlbumItem) {
         if (!_uiState.value.session.isAuthenticated) return
         detailLoadJob?.cancel()
+        val requestId = ++albumDetailRequestSeq
+        val seededTracks = album.inlineTracks.ifEmpty { findCachedTracksForAlbum(album) }
         _uiState.update {
             it.copy(
                 selectedAlbum = album,
-                selectedAlbumTracks = album.inlineTracks,
+                selectedAlbumTracks = seededTracks,
                 isLoadingDetail = true
             )
         }
         detailLoadJob = scope.launch {
-            val fullAlbum = apiClient.getAlbum(album.id).getOrNull() ?: album
-            val collectedTracks = mutableListOf<SpotifyTrackItem>()
-            if (fullAlbum.inlineTracks.isNotEmpty()) {
-                collectedTracks.addAll(fullAlbum.inlineTracks)
-                var nextUrl = fullAlbum.inlineTracksNextUrl
-                var page = 0
-                while (nextUrl != null && page < 15 && isActive) {
-                    val res = apiClient.getAlbumTracksPage(fullAlbum, nextUrl = nextUrl, limit = 50).getOrNull() ?: break
-                    collectedTracks.addAll(res.items)
-                    nextUrl = res.nextUrl
-                    page++
-                }
-            } else {
-                var nextUrl: String? = null
-                var page = 0
-                while (page < 15 && isActive) {
-                    val res = apiClient.getAlbumTracksPage(fullAlbum, nextUrl = nextUrl, limit = 50).getOrNull() ?: break
-                    collectedTracks.addAll(res.items)
-                    nextUrl = res.nextUrl
-                    page++
-                    if (nextUrl == null) break
-                }
-            }
+            try {
+                val fullAlbum = withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                    apiClient.getAlbum(album.id).getOrNull()
+                } ?: album
+                if (requestId != albumDetailRequestSeq || !isActive) return@launch
 
-            val uniqueTracks = collectedTracks.distinctBy { it.uri }
-            _uiState.update { st ->
-                st.copy(
-                    selectedAlbum = fullAlbum,
-                    selectedAlbumTracks = uniqueTracks,
-                    isLoadingDetail = false
-                )
-            }
+                val collectedTracks = mutableListOf<SpotifyTrackItem>()
+                if (fullAlbum.inlineTracks.isNotEmpty()) {
+                    collectedTracks.addAll(fullAlbum.inlineTracks)
+                    var nextUrl = fullAlbum.inlineTracksNextUrl
+                    var page = 0
+                    while (nextUrl != null && page < 15 && requestId == albumDetailRequestSeq && isActive) {
+                        val res = withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                            apiClient.getAlbumTracksPage(fullAlbum, nextUrl = nextUrl, limit = 50).getOrNull()
+                        } ?: break
+                        collectedTracks.addAll(res.items)
+                        nextUrl = res.nextUrl
+                        page++
+                    }
+                } else {
+                    var nextUrl: String? = null
+                    var page = 0
+                    while (page < 15 && requestId == albumDetailRequestSeq && isActive) {
+                        val res = withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                            apiClient.getAlbumTracksPage(fullAlbum, nextUrl = nextUrl, limit = 50).getOrNull()
+                        } ?: break
+                        collectedTracks.addAll(res.items)
+                        nextUrl = res.nextUrl
+                        page++
+                        if (nextUrl == null) break
+                    }
+                }
 
-            val uris = listOf(fullAlbum.uri) + uniqueTracks.map { it.uri }
-            apiClient.checkLibraryContains(uris).onSuccess { statusMap ->
-                _uiState.update { st ->
-                    st.copy(savedLibraryStatus = st.savedLibraryStatus + statusMap)
+                if (collectedTracks.isEmpty() && requestId == albumDetailRequestSeq && isActive) {
+                    val searched = withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                        apiClient.searchAlbumTracksFallback(
+                            albumId = fullAlbum.id,
+                            albumName = fullAlbum.name,
+                            artistName = fullAlbum.artists
+                        ).getOrNull()
+                    }.orEmpty()
+                    collectedTracks.addAll(searched)
+                }
+
+                val uniqueTracks = collectedTracks.distinctBy { it.uri }.ifEmpty { seededTracks }
+                if (requestId == albumDetailRequestSeq && isActive) {
+                    _uiState.update { st ->
+                        st.copy(
+                            selectedAlbum = fullAlbum,
+                            selectedAlbumTracks = uniqueTracks,
+                            isLoadingDetail = false
+                        )
+                    }
+
+                    val uris = listOf(fullAlbum.uri) + uniqueTracks.map { it.uri }
+                    withTimeoutOrNull(ARTIST_CALL_TIMEOUT_MS) {
+                        apiClient.checkLibraryContains(uris)
+                    }?.onSuccess { statusMap ->
+                        if (requestId == albumDetailRequestSeq) {
+                            _uiState.update { st ->
+                                st.copy(savedLibraryStatus = st.savedLibraryStatus + statusMap)
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                if (requestId == albumDetailRequestSeq) {
+                    _uiState.update { st -> st.copy(isLoadingDetail = false) }
                 }
             }
         }
@@ -1625,24 +2175,8 @@ class SpotifyController(
 
     private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
-    private data class HomeFetchBundle(
-        val recent: Result<SpotifyRecentlyPlayedResponse>,
-        val topTracksShort: Result<List<SpotifyTrackItem>>,
-        val topArtistsShort: Result<List<SpotifyArtistItem>>,
-        val topArtistsMed: Result<List<SpotifyArtistItem>>,
-        val browseNew: Result<List<SpotifyAlbumItem>>
-    )
-
-    private data class HomeFetchBundle(
-        val recent: Result<SpotifyRecentlyPlayedResponse>,
-        val topTracksShort: Result<List<SpotifyTrackItem>>,
-        val topArtistsShort: Result<List<SpotifyArtistItem>>,
-        val topArtistsMed: Result<List<SpotifyArtistItem>>,
-        val browseNew: Result<List<SpotifyAlbumItem>>
-    )
-
     /**
-     * Plays a queue of Spotify TrackEntities strictly inside Kern Music's in-app Web Playback SDK.
+     * Plays a queue of Spotify TrackEntities strictly inside Gonk Music's in-app Web Playback SDK.
      * NEVER launches or falls back to the external Spotify Android app.
      */
     fun playSpotifyTracks(tracks: List<TrackEntity>, startIndex: Int = 0, shuffle: Boolean = false) {
@@ -1696,7 +2230,7 @@ class SpotifyController(
                     positionMs = 0L,
                     durationMs = current.durationMs,
                     shuffleEnabled = shuffle,
-                    outputDeviceName = "Kern Music (Spotify)",
+                    outputDeviceName = "Gonk Music (Spotify)",
                     playbackError = null
                 )
             }
@@ -1809,7 +2343,7 @@ class SpotifyController(
         lastManualActionMs = System.currentTimeMillis()
         interTrackGapJob?.cancel()
         interTrackGapJob = null
-        val currentPos = _uiState.value.playback.positionMs
+        val currentPos = _unifiedPlaybackState.value.positionMs
         if (currentPos > 3_500L) {
             seekTo(0L)
             return
@@ -2011,6 +2545,11 @@ class SpotifyController(
         private const val MAX_PAGINATION_PAGES = 400
         private const val MAX_PLAYLIST_ITEM_PAGES = 100
         private const val MAX_ARTIST_DISCOGRAPHY_PAGES = 40
+        private const val HOME_CORE_TIMEOUT_MS = 10_000L
+        private const val HOME_ENRICH_TIMEOUT_MS = 8_000L
+        private const val HOME_ENRICH_PACING_MS = 140L
+        private const val ARTIST_CALL_TIMEOUT_MS = 10_000L
+        private const val ARTIST_PAGINATION_PACING_MS = 90L
         private const val INTER_TRACK_GAP_MS = 650L
         private val MADE_FOR_YOU_KEYWORDS = listOf(
             "daily mix",
@@ -2026,6 +2565,47 @@ class SpotifyController(
             "made for",
             "this is"
         )
+
+        internal data class ReconciledSavedAlbums(
+            val albums: List<SpotifyAlbumItem>,
+            val trackUris: Set<String>,
+            val albumIds: Set<String>
+        )
+
+        /**
+         * Reconciles freshly fetched saved albums with the prior hydrated snapshot:
+         * - Complete fetch: replaces saved albums/tracks authoritatively.
+         * - Partial fetch (page 0 succeeded, later page failed): merges fetched with prior so albums aren't lost.
+         * - Failed fetch (offline/429/error on page 0): preserves prior saved albums/tracks intact.
+         */
+        internal fun reconcileSavedAlbumSets(
+            previousAlbums: List<SpotifyAlbumItem>,
+            previousTrackUris: Set<String>,
+            previousAlbumIds: Set<String>,
+            fetchedAlbums: List<SpotifyAlbumItem>,
+            fetchedTrackUris: Set<String>,
+            fetchedAlbumIds: Set<String>,
+            fetchSucceeded: Boolean,
+            fetchComplete: Boolean
+        ): ReconciledSavedAlbums {
+            return when {
+                fetchComplete -> ReconciledSavedAlbums(
+                    albums = fetchedAlbums.distinctBy { it.id },
+                    trackUris = fetchedTrackUris.toSet(),
+                    albumIds = fetchedAlbumIds.toSet()
+                )
+                fetchSucceeded -> ReconciledSavedAlbums(
+                    albums = (fetchedAlbums + previousAlbums).distinctBy { it.id },
+                    trackUris = previousTrackUris + fetchedTrackUris,
+                    albumIds = previousAlbumIds + fetchedAlbumIds
+                )
+                else -> ReconciledSavedAlbums(
+                    albums = previousAlbums,
+                    trackUris = previousTrackUris,
+                    albumIds = previousAlbumIds
+                )
+            }
+        }
 
         fun SpotifyTrackItem.toUnifiedTrackEntity(
             isSaved: Boolean,
@@ -2045,6 +2625,7 @@ class SpotifyController(
                 genre = genre,
                 year = year ?: releaseYear,
                 trackNumber = trackNumber.takeIf { it > 0 },
+                discNumber = discNumber.takeIf { it > 0 },
                 durationMs = durationMs,
                 sizeBytes = 0L,
                 mimeType = "audio/spotify",

@@ -76,7 +76,7 @@ private enum class ZuneSearchFilter(val label: String) {
 /**
  * Zune HD Metro Search screen:
  * Pure OLED black canvas, oversized lowercase display title, razor-sharp 0.dp search box,
- * and live categorized results across artists, albums, songs, and genres.
+ * and live categorized results across artists, albums, songs, genres, and Spotify.
  */
 @Composable
 internal fun ZuneSearchView(
@@ -235,7 +235,11 @@ internal fun ZuneSearchView(
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) {
                             Text(
-                                text = if (isSpotifyActive) "library & spotify catalog" else "artists, albums, songs, genres",
+                                text = if (isSpotifyActive) {
+                                    "library & spotify catalog"
+                                } else {
+                                    "artists, albums, songs, genres"
+                                },
                                 fontFamily = OpenSansFamily,
                                 fontSize = 15.sp,
                                 color = ZuneColors.TextMuted,

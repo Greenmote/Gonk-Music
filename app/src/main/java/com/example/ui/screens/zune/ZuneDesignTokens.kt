@@ -73,6 +73,7 @@ internal fun ZuneMiniNowPlayingBar(
     modifier: Modifier = Modifier
 ) {
     val track = playbackState.currentTrack ?: return
+    val remainingMs = (playbackState.durationMs - playbackState.positionMs).coerceAtLeast(0L)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -95,19 +96,42 @@ internal fun ZuneMiniNowPlayingBar(
             )
         }
 
+        // Elapsed & time remaining numbers tucked cleanly right below the progress bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 1.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = com.example.ui.components.formatDuration(playbackState.positionMs),
+                fontFamily = com.example.ui.theme.SplineSansMonoFamily,
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
+                color = ZuneColors.TextMuted
+            )
+            Text(
+                text = if (playbackState.durationMs > 0L) "-${com.example.ui.components.formatDuration(remainingMs)}" else "--:--",
+                fontFamily = com.example.ui.theme.SplineSansMonoFamily,
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
+                color = ZuneColors.TextMuted
+            )
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onOpenNowPlaying)
-                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             CadenceArtwork(
                 artworkUrl = track.artworkUrl,
                 contentDescription = track.title,
                 imageLoader = imageLoader,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(38.dp),
                 shape = RectangleShape,
                 fallbackLabel = track.album
             )
@@ -116,7 +140,7 @@ internal fun ZuneMiniNowPlayingBar(
                 Text(
                     text = track.title,
                     fontFamily = OpenSansFamily,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Normal,
                     color = ZuneColors.TextPrimary,
                     maxLines = 1,
@@ -125,7 +149,7 @@ internal fun ZuneMiniNowPlayingBar(
                 Text(
                     text = track.artist.lowercase(),
                     fontFamily = OpenSansFamily,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = accentColor,
                     maxLines = 1,
@@ -139,7 +163,7 @@ internal fun ZuneMiniNowPlayingBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .border(1.5.dp, Color.White, CircleShape),
                     contentAlignment = Alignment.Center
@@ -161,7 +185,7 @@ internal fun ZuneMiniNowPlayingBar(
                     imageVector = Icons.Filled.SkipNext,
                     contentDescription = stringResource(R.string.cd_skip_next),
                     tint = Color.White,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }

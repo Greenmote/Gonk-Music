@@ -42,7 +42,8 @@ data class SpotifyTrackItem(
     val albumArtUrl: String?,
     val releaseYear: Int? = null,
     val durationMs: Long,
-    val trackNumber: Int = 0
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0
 )
 
 @Immutable

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -34,7 +35,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PersonAdd
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -108,45 +108,6 @@ internal fun WmpSpotifyHomeView(
             .background(WmpSpotifyCanvasBrush)
             .testTag("wmp_spotify_home")
     ) {
-        item(key = "wmp_home_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (spotifyState.session.userDisplayName.isNotBlank()) {
-                            "Spotify Home — ${spotifyState.session.userDisplayName}"
-                        } else {
-                            "Spotify Home"
-                        },
-                        fontFamily = OpenSansFamily,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Win7Tokens.ControlPanelHeading
-                    )
-                    Text(
-                        text = "Your personalized Spotify picks, recent plays, and releases",
-                        fontFamily = OpenSansFamily,
-                        fontSize = 12.sp,
-                        color = Win7Tokens.TextSecondary
-                    )
-                }
-                IconButton(
-                    onClick = actions.onRefreshHome,
-                    modifier = Modifier.testTag("wmp_spotify_home_refresh")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = stringResource(R.string.cd_spotify_refresh),
-                        tint = Win7Tokens.ControlPanelHeading,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
-
         if (home.needsScopeReconnect) {
             item(key = "wmp_home_reconnect") {
                 WmpWin7ExplorerItemSurface(selected = true, onClick = actions.onReconnectSpotify) {
@@ -294,8 +255,7 @@ internal fun WmpSpotifyHomeView(
 
         if (home.madeForYouPlaylists.isNotEmpty()) {
             item(key = "wmp_home_mfy") {
-                val userName = spotifyState.session.userDisplayName.takeIf { it.isNotBlank() }
-                WmpSpotifySectionTitle(if (userName != null) "Made For $userName" else "Made For You")
+                WmpSpotifySectionTitle("Made For You")
                 Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(home.madeForYouPlaylists, key = { "wmp_mfy_${it.id}" }) { playlist ->
@@ -391,40 +351,44 @@ internal fun WmpSpotifyHomeView(
         }
 
         if (home.topTracks.isNotEmpty()) {
-            item(key = "wmp_home_top_header") {
+            item(key = "wmp_home_top_carousel") {
                 WmpSpotifySectionTitle("On repeat")
-            }
-            itemsIndexed(
-                home.topTracks.take(8),
-                key = { idx, t -> "wmp_top_${idx}_${t.uri}" }
-            ) { idx, track ->
-                WmpSpotifyTrackRow(
-                    track = track,
-                    isPlaying = track.uri == currentPlayingTrackId,
-                    isLiked = spotifyState.isUriSaved(track.uri),
-                    imageLoader = imageLoader,
-                    onClick = { actions.onPlayCatalogTracks(home.topTracks, idx, false) },
-                    onToggleLike = { actions.onToggleLikeTrack(track) }
-                )
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(
+                        home.topTracks.take(12),
+                        key = { idx, t -> "wmp_top_${idx}_${t.uri}" }
+                    ) { idx, track ->
+                        WmpSpotifyTileCard(
+                            title = track.name,
+                            subtitle = track.artists,
+                            imageUrl = track.albumArtUrl,
+                            imageLoader = imageLoader,
+                            onClick = { actions.onPlayCatalogTracks(home.topTracks, idx, false) }
+                        )
+                    }
+                }
             }
         }
 
         if (home.recentlyPlayedTracks.isNotEmpty()) {
-            item(key = "wmp_home_recent_header") {
+            item(key = "wmp_home_recent_carousel") {
                 WmpSpotifySectionTitle("Recently played")
-            }
-            itemsIndexed(
-                home.recentlyPlayedTracks.take(8),
-                key = { idx, t -> "wmp_rec_${idx}_${t.uri}" }
-            ) { idx, track ->
-                WmpSpotifyTrackRow(
-                    track = track,
-                    isPlaying = track.uri == currentPlayingTrackId,
-                    isLiked = spotifyState.isUriSaved(track.uri),
-                    imageLoader = imageLoader,
-                    onClick = { actions.onPlayCatalogTracks(home.recentlyPlayedTracks, idx, false) },
-                    onToggleLike = { actions.onToggleLikeTrack(track) }
-                )
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(
+                        home.recentlyPlayedTracks.take(12),
+                        key = { idx, t -> "wmp_rec_${idx}_${t.uri}" }
+                    ) { idx, track ->
+                        WmpSpotifyTileCard(
+                            title = track.name,
+                            subtitle = track.artists,
+                            imageUrl = track.albumArtUrl,
+                            imageLoader = imageLoader,
+                            onClick = { actions.onPlayCatalogTracks(home.recentlyPlayedTracks, idx, false) }
+                        )
+                    }
+                }
             }
         }
 
@@ -442,6 +406,32 @@ internal fun WmpSpotifyHomeView(
                             onClick = { actions.onOpenAlbum(album) }
                         )
                     }
+                }
+            }
+        }
+
+        if (!home.isLoading && home.isEmpty) {
+            item(key = "wmp_home_empty") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = home.errorMessage ?: "Your Spotify recommendations will appear here once Spotify finishes syncing.",
+                        fontFamily = OpenSansFamily,
+                        fontSize = 13.sp,
+                        color = Win7Tokens.TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                    WmpAeroGlossyButton(
+                        label = "Retry",
+                        selected = true,
+                        palette = palette,
+                        onClick = actions.onRefreshHome
+                    )
                 }
             }
         }
@@ -763,6 +753,8 @@ internal fun WmpSpotifyArtistDetailView(
         spotifyState.isUriSaved(artist.uri) ||
             spotifyState.followedArtists.any { it.id == artist.id }
         )
+    var showAllPopular by remember(artist?.id) { mutableStateOf(false) }
+    var showFullDiscography by remember(artist?.id) { mutableStateOf(false) }
     var selectedTypeFilter by remember(artist?.id) { mutableStateOf("ALL") }
     val studioAlbums = remember(albums) { albums.filter { it.albumType.equals("album", ignoreCase = true) } }
     val singles = remember(albums) { albums.filter { it.albumType.equals("single", ignoreCase = true) } }
@@ -775,27 +767,21 @@ internal fun WmpSpotifyArtistDetailView(
             else -> albums
         }
     }
-    var selectedTypeFilter by remember(artist?.id) { mutableStateOf("ALL") }
-    val studioAlbums = remember(albums) { albums.filter { it.albumType.equals("album", ignoreCase = true) } }
-    val singles = remember(albums) { albums.filter { it.albumType.equals("single", ignoreCase = true) } }
-    val compilations = remember(albums) { albums.filter { it.albumType.equals("compilation", ignoreCase = true) } }
-    val visibleReleases = remember(albums, studioAlbums, singles, compilations, selectedTypeFilter) {
-        when (selectedTypeFilter) {
-            "ALBUMS" -> studioAlbums
-            "SINGLES" -> singles
-            "COMPILATIONS" -> compilations
-            else -> albums
-        }
+    val displayedPopular = remember(topTracks, showAllPopular) {
+        if (showAllPopular) topTracks else topTracks.take(5)
+    }
+    val latestRelease = remember(albums) {
+        albums.maxByOrNull { it.releaseDate.orEmpty() }
     }
 
     LazyColumn(
         contentPadding = PaddingValues(
-            top = topChromePadding + 12.dp,
+            top = topChromePadding + 10.dp,
             bottom = bottomChromePadding + 16.dp,
             start = 12.dp,
             end = 12.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
             .fillMaxSize()
             .background(WmpSpotifyCanvasBrush)
@@ -806,29 +792,46 @@ internal fun WmpSpotifyArtistDetailView(
             return@LazyColumn
         }
 
+        // Rich WMP Aero Artist Hero Banner
         item(key = "wmp_sp_artist_hero") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp)
+                    .height(210.dp)
+                    .clip(RoundedCornerShape(8.dp))
             ) {
                 CadenceArtwork(
                     artworkUrl = artist.imageUrl,
                     contentDescription = artist.name,
                     imageLoader = imageLoader,
-                    modifier = Modifier.size(84.dp),
-                    shape = CircleShape,
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(8.dp),
                     fallbackLabel = artist.name
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.45f to Color.Black.copy(alpha = 0.25f),
+                                1f to Color.Black.copy(alpha = 0.82f)
+                            )
+                        )
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
                         text = artist.name,
                         fontFamily = OpenSansFamily,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Win7Tokens.ControlPanelHeading,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -846,29 +849,44 @@ internal fun WmpSpotifyArtistDetailView(
                             text = meta,
                             fontFamily = OpenSansFamily,
                             fontSize = 12.sp,
-                            color = Win7Tokens.TextSecondary
+                            color = Color.White.copy(alpha = 0.85f)
                         )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        WmpAeroGlossyButton(
-                            label = if (isFollowing) "Following" else "Follow",
-                            leadingIcon = if (isFollowing) Icons.Filled.Check else Icons.Outlined.PersonAdd,
-                            selected = isFollowing,
-                            palette = palette,
-                            onClick = { actions.onToggleFollowArtist(artist) },
-                            modifier = Modifier.testTag("wmp_spotify_follow_artist")
-                        )
-                        if (topTracks.isNotEmpty()) {
-                            WmpAeroGlossyButton(
-                                label = "Shuffle",
-                                leadingIcon = Icons.Outlined.Shuffle,
-                                selected = false,
-                                palette = palette,
-                                onClick = { actions.onPlayCatalogTracks(topTracks, 0, true) }
-                            )
-                        }
                     }
                 }
+            }
+        }
+
+        // Action Bar: Play + Shuffle + Follow
+        item(key = "wmp_sp_artist_actions") {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (topTracks.isNotEmpty()) {
+                    WmpAeroGlossyButton(
+                        label = "Play",
+                        leadingIcon = Icons.Filled.PlayArrow,
+                        selected = true,
+                        palette = palette,
+                        onClick = { actions.onPlayCatalogTracks(topTracks, 0, false) },
+                        modifier = Modifier.testTag("wmp_spotify_play_artist")
+                    )
+                    WmpAeroGlossyButton(
+                        label = "Shuffle",
+                        leadingIcon = Icons.Outlined.Shuffle,
+                        selected = false,
+                        palette = palette,
+                        onClick = { actions.onPlayCatalogTracks(topTracks, 0, true) }
+                    )
+                }
+                WmpAeroGlossyButton(
+                    label = if (isFollowing) "Following" else "Follow",
+                    leadingIcon = if (isFollowing) Icons.Filled.Check else Icons.Outlined.PersonAdd,
+                    selected = isFollowing,
+                    palette = palette,
+                    onClick = { actions.onToggleFollowArtist(artist) },
+                    modifier = Modifier.testTag("wmp_spotify_follow_artist")
+                )
             }
         }
 
@@ -881,8 +899,8 @@ internal fun WmpSpotifyArtistDetailView(
         }
 
         if (topTracks.isNotEmpty()) {
-            item { WmpSpotifySectionTitle("Popular Songs") }
-            itemsIndexed(topTracks, key = { idx, t -> "wmp_at_${idx}_${t.uri}" }) { idx, track ->
+            item { WmpSpotifySectionTitle("Popular") }
+            itemsIndexed(displayedPopular, key = { idx, t -> "wmp_at_${idx}_${t.uri}" }) { idx, track ->
                 WmpSpotifyTrackRow(
                     track = track,
                     isPlaying = track.uri == currentPlayingTrackId,
@@ -892,18 +910,31 @@ internal fun WmpSpotifyArtistDetailView(
                     onToggleLike = { actions.onToggleLikeTrack(track) }
                 )
             }
+            if (topTracks.size > 5) {
+                item(key = "wmp_artist_popular_toggle") {
+                    WmpAeroGlossyButton(
+                        label = if (showAllPopular) "Show less" else "See more (${topTracks.size})",
+                        selected = false,
+                        palette = palette,
+                        onClick = { showAllPopular = !showAllPopular },
+                        modifier = Modifier.testTag("wmp_spotify_popular_toggle")
+                    )
+                }
+            }
         }
 
         if (albums.isNotEmpty() || spotifyState.isLoadingMoreArtistAlbums) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        WmpSpotifySectionTitle("Discography (${albums.size})")
+                        WmpSpotifySectionTitle(
+                            if (showFullDiscography) "Discography (${albums.size})" else "Popular releases"
+                        )
                         if (spotifyState.isLoadingMoreArtistAlbums) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -911,12 +942,20 @@ internal fun WmpSpotifyArtistDetailView(
                             ) {
                                 CircularProgressIndicator(color = palette.deep, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                                 Text(
-                                    text = "Loading all…",
+                                    text = "Syncing…",
                                     fontFamily = OpenSansFamily,
                                     fontSize = 11.sp,
                                     color = Win7Tokens.TextSecondary
                                 )
                             }
+                        } else if (visibleReleases.size > 4) {
+                            WmpAeroGlossyButton(
+                                label = if (showFullDiscography) "Compact" else "See discography",
+                                selected = showFullDiscography,
+                                palette = palette,
+                                onClick = { showFullDiscography = !showFullDiscography },
+                                modifier = Modifier.testTag("wmp_spotify_see_discography")
+                            )
                         }
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -937,54 +976,127 @@ internal fun WmpSpotifyArtistDetailView(
                     }
                 }
             }
-            items(visibleReleases, key = { "wmp_aa_${it.id}" }) { album ->
-                val isSaved = spotifyState.isUriSaved(album.uri) ||
-                    spotifyState.savedAlbums.any { it.id == album.id }
-                WmpWin7ExplorerItemSurface(
-                    selected = false,
-                    onClick = { actions.onOpenAlbum(album) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 58.dp)
-                            .padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CadenceArtwork(
-                            artworkUrl = album.imageUrl,
-                            contentDescription = album.name,
-                            imageLoader = imageLoader,
-                            modifier = Modifier.size(46.dp),
-                            shape = RoundedCornerShape(3.dp),
-                            fallbackLabel = album.name
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = album.name,
-                                fontFamily = OpenSansFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Win7Tokens.TextBody,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = listOfNotNull(album.releaseYear, album.albumType?.replaceFirstChar { it.uppercase() }).joinToString(" • "),
-                                fontFamily = OpenSansFamily,
-                                fontSize = 11.sp,
-                                color = Win7Tokens.TextSecondary,
-                                maxLines = 1
+
+            if (!showFullDiscography) {
+                if (latestRelease != null && selectedTypeFilter == "ALL") {
+                    item(key = "wmp_sp_latest_release") {
+                        WmpWin7ExplorerItemSurface(
+                            selected = false,
+                            onClick = { actions.onOpenAlbum(latestRelease) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CadenceArtwork(
+                                    artworkUrl = latestRelease.imageUrl,
+                                    contentDescription = latestRelease.name,
+                                    imageLoader = imageLoader,
+                                    modifier = Modifier.size(54.dp),
+                                    shape = RoundedCornerShape(4.dp),
+                                    fallbackLabel = latestRelease.name
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "LATEST RELEASE",
+                                        fontFamily = OpenSansFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.deep
+                                    )
+                                    Text(
+                                        text = latestRelease.name,
+                                        fontFamily = OpenSansFamily,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Win7Tokens.TextBody,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = listOfNotNull(
+                                            latestRelease.releaseYear,
+                                            latestRelease.albumType?.replaceFirstChar { it.uppercase() }
+                                        ).joinToString(" • "),
+                                        fontFamily = OpenSansFamily,
+                                        fontSize = 11.sp,
+                                        color = Win7Tokens.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "wmp_sp_releases_carousel") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(visibleReleases.take(16), key = { "wmp_aac_${it.id}" }) { album ->
+                            WmpSpotifyTileCard(
+                                title = album.name,
+                                subtitle = listOfNotNull(
+                                    album.releaseYear,
+                                    album.albumType?.replaceFirstChar { it.uppercase() }
+                                ).joinToString(" • "),
+                                imageUrl = album.imageUrl,
+                                imageLoader = imageLoader,
+                                onClick = { actions.onOpenAlbum(album) }
                             )
                         }
-                        IconButton(onClick = { actions.onToggleSaveAlbum(album, album.inlineTracks) }) {
-                            Icon(
-                                imageVector = if (isSaved) Icons.Filled.Check else Icons.Outlined.Add,
-                                contentDescription = stringResource(R.string.cd_spotify_save_library),
-                                tint = if (isSaved) palette.deep else Win7Tokens.TextSecondary,
-                                modifier = Modifier.size(20.dp)
+                    }
+                }
+            } else {
+                items(visibleReleases, key = { "wmp_aa_${it.id}" }) { album ->
+                    val isSaved = spotifyState.isUriSaved(album.uri) ||
+                        spotifyState.savedAlbums.any { it.id == album.id }
+                    WmpWin7ExplorerItemSurface(
+                        selected = false,
+                        onClick = { actions.onOpenAlbum(album) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CadenceArtwork(
+                                artworkUrl = album.imageUrl,
+                                contentDescription = album.name,
+                                imageLoader = imageLoader,
+                                modifier = Modifier.size(46.dp),
+                                shape = RoundedCornerShape(3.dp),
+                                fallbackLabel = album.name
                             )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = album.name,
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Win7Tokens.TextBody,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = listOfNotNull(album.releaseYear, album.albumType?.replaceFirstChar { it.uppercase() }).joinToString(" • "),
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 11.sp,
+                                    color = Win7Tokens.TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                            IconButton(onClick = { actions.onToggleSaveAlbum(album, album.inlineTracks) }) {
+                                Icon(
+                                    imageVector = if (isSaved) Icons.Filled.Check else Icons.Outlined.Add,
+                                    contentDescription = stringResource(R.string.cd_spotify_save_library),
+                                    tint = if (isSaved) palette.deep else Win7Tokens.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1091,17 +1203,60 @@ internal fun WmpSpotifyAlbumDetailView(
             }
         }
 
-        itemsIndexed(tracks, key = { idx, t -> "wmp_alt_${idx}_${t.uri}" }) { idx, track ->
-            WmpSpotifyTrackRow(
-                track = track,
-                isPlaying = track.uri == currentPlayingTrackId,
-                isLiked = spotifyState.isUriSaved(track.uri),
-                imageLoader = imageLoader,
-                showArtwork = false,
-                trackIndex = track.trackNumber.takeIf { it > 0 } ?: (idx + 1),
-                onClick = { actions.onPlayCatalogTracks(tracks, idx, false) },
-                onToggleLike = { actions.onToggleLikeTrack(track) }
-            )
+        val orderedTracks = tracks.sortedWith(
+            compareBy<SpotifyTrackItem> { it.discNumber.takeIf { d -> d > 0 } ?: 1 }
+                .thenBy { it.trackNumber.takeIf { n -> n > 0 } ?: Int.MAX_VALUE }
+        )
+        val discGroups = orderedTracks
+            .withIndex()
+            .groupBy { it.value.discNumber.takeIf { d -> d > 0 } ?: 1 }
+        val showDiscHeaders = discGroups.size > 1 || discGroups.keys.any { it > 1 }
+
+        discGroups.entries.forEachIndexed { discIdx, (discNum, discTracks) ->
+            if (showDiscHeaders) {
+                item(key = "wmp_sp_disc_$discNum") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 6.dp,
+                                end = 6.dp,
+                                top = if (discIdx == 0) 2.dp else 10.dp,
+                                bottom = 2.dp
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Disc $discNum",
+                            fontFamily = OpenSansFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Win7Tokens.ControlPanelHeading
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            thickness = 1.dp,
+                            color = Win7Tokens.DividerLight
+                        )
+                    }
+                }
+            }
+
+            items(discTracks, key = { "wmp_alt_${it.index}_${it.value.uri}" }) { indexed ->
+                val idx = indexed.index
+                val track = indexed.value
+                WmpSpotifyTrackRow(
+                    track = track,
+                    isPlaying = track.uri == currentPlayingTrackId,
+                    isLiked = spotifyState.isUriSaved(track.uri),
+                    imageLoader = imageLoader,
+                    showArtwork = false,
+                    trackIndex = track.trackNumber.takeIf { it > 0 } ?: (idx + 1),
+                    onClick = { actions.onPlayCatalogTracks(orderedTracks, idx, false) },
+                    onToggleLike = { actions.onToggleLikeTrack(track) }
+                )
+            }
         }
     }
 }
@@ -1230,33 +1385,48 @@ private fun WmpSpotifyArtistTile(
     imageLoader: ImageLoader,
     onClick: () -> Unit
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier
-            .width(90.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick)
-            .padding(4.dp)
+    WmpWin7ExplorerItemSurface(
+        selected = false,
+        onClick = onClick,
+        modifier = Modifier.width(126.dp)
     ) {
-        CadenceArtwork(
-            artworkUrl = artist.imageUrl,
-            contentDescription = artist.name,
-            imageLoader = imageLoader,
-            modifier = Modifier.size(74.dp),
-            shape = CircleShape,
-            fallbackLabel = artist.name
-        )
-        Text(
-            text = artist.name,
-            fontFamily = OpenSansFamily,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = Win7Tokens.TextBody,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(6.dp)
+        ) {
+            CadenceArtwork(
+                artworkUrl = artist.imageUrl,
+                contentDescription = artist.name,
+                imageLoader = imageLoader,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f),
+                shape = CircleShape,
+                fallbackLabel = artist.name
+            )
+            Text(
+                text = artist.name,
+                fontFamily = OpenSansFamily,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Win7Tokens.TextBody,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Artist",
+                fontFamily = OpenSansFamily,
+                fontSize = 11.sp,
+                color = Win7Tokens.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 

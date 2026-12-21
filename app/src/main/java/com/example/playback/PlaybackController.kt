@@ -5,17 +5,23 @@ import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.local.TrackEntity
 import com.example.data.repository.RepeatMode
+import com.example.plex.PlexApiClient
+import com.example.plex.PlexStreamCacheManager
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +31,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+@Immutable
 data class PlaybackUiState(
     val currentTrack: TrackEntity? = null,
     val queue: List<TrackEntity> = emptyList(),
@@ -44,7 +51,9 @@ data class PlaybackUiState(
 
 class PlaybackController(
     private val appContext: Context,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val onStreamCacheUpdated: () -> Unit = {},
+    private val onPlexStreamError: () -> Unit = {}
 ) {
     private val _state = MutableStateFlow(
         PlaybackUiState(outputDeviceName = detectActiveAudioOutput(appContext))
@@ -55,18 +64,64 @@ class PlaybackController(
     private var controller: MediaController? = null
     private var positionJob: Job? = null
     private var interTrackGapJob: Job? = null
+    private var preloadJob: Job? = null
 
     @Volatile
     private var gaplessPlaybackEnabled: Boolean = true
 
+    @Volatile
+    private var plexPreloadNextCount: Int = 1
+
+    @Volatile
+    private var isForegroundActive: Boolean = true
+
     private var pendingPlayAction: (() -> Unit)? = null
     private val queueTracks = mutableListOf<TrackEntity>()
 
+    fun setForegroundActive(active: Boolean) {
+        if (isForegroundActive == active) return
+        isForegroundActive = active
+        if (!active) {
+            // Stop all UI position polling while backgrounded or screen off so CPU can sleep
+            stopPositionPolling()
+        } else {
+            val player = controller
+            if (player != null) {
+                val dur = player.duration.takeIf { it > 0L }
+                    ?: _state.value.currentTrack?.durationMs ?: 0L
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                _state.update {
+                    it.copy(
+                        positionMs = pos,
+                        durationMs = dur,
+                        isPlaying = player.isPlaying
+                    )
+                }
+                if (player.isPlaying) {
+                    startPositionPolling()
+                }
+            }
+        }
+    }
+
     fun setGaplessPlaybackEnabled(enabled: Boolean) {
+        if (gaplessPlaybackEnabled == enabled) return
         gaplessPlaybackEnabled = enabled
         if (enabled) {
             interTrackGapJob?.cancel()
             interTrackGapJob = null
+        }
+    }
+
+    fun setPlexPreloadNextCount(count: Int) {
+        val clamped = count.coerceIn(0, 3)
+        if (plexPreloadNextCount == clamped) return
+        plexPreloadNextCount = clamped
+        if (plexPreloadNextCount == 0) {
+            preloadJob?.cancel()
+            preloadJob = null
+        } else if (queueTracks.isNotEmpty()) {
+            scheduleUpcomingPlexPreload()
         }
     }
 
@@ -120,6 +175,7 @@ class PlaybackController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val activeTrack = _state.value.currentTrack
             _state.update {
                 it.copy(
                     isPlaying = false,
@@ -127,18 +183,35 @@ class PlaybackController(
                     playbackError = "Playback error: ${error.localizedMessage ?: "Unable to play this audio file."}"
                 )
             }
+            if (activeTrack != null && activeTrack.isPlexTrack && !activeTrack.isDownloadedPlexTrack) {
+                onPlexStreamError()
+            }
         }
     }
 
     fun connect() {
         if (controllerFuture != null) return
         val sessionToken = SessionToken(appContext, ComponentName(appContext, CadencePlaybackService::class.java))
-        val future = MediaController.Builder(appContext, sessionToken).buildAsync()
+        val future = MediaController.Builder(appContext, sessionToken)
+            .setListener(
+                object : MediaController.Listener {
+                    override fun onDisconnected(controller: MediaController) {
+                        if (this@PlaybackController.controller === controller) {
+                            controller.removeListener(playerListener)
+                            this@PlaybackController.controller = null
+                            this@PlaybackController.controllerFuture = null
+                            stopPositionPolling()
+                            _state.update { it.copy(isPlaying = false, isBuffering = false) }
+                        }
+                    }
+                }
+            )
+            .buildAsync()
         controllerFuture = future
         future.addListener(
             {
-                runCatching {
-                    val mc = future.get()
+                val result = runCatching { future.get() }
+                result.onSuccess { mc ->
                     controller = mc
                     mc.addListener(playerListener)
                     val action = pendingPlayAction
@@ -147,6 +220,11 @@ class PlaybackController(
                         action()
                     } else {
                         syncCurrentIndexFromPlayer()
+                    }
+                }.onFailure {
+                    if (controllerFuture === future) {
+                        controllerFuture = null
+                        controller = null
                     }
                 }
             },
@@ -157,6 +235,8 @@ class PlaybackController(
     fun release() {
         interTrackGapJob?.cancel()
         interTrackGapJob = null
+        preloadJob?.cancel()
+        preloadJob = null
         stopPositionPolling()
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -203,6 +283,7 @@ class PlaybackController(
                     outputDeviceName = detectActiveAudioOutput(appContext)
                 )
             }
+            scheduleUpcomingPlexPreload()
         }
         if (controller != null) {
             action()
@@ -417,6 +498,7 @@ class PlaybackController(
         queueTracks.add(insertIndex, track)
         player.addMediaItem(insertIndex, track.toMediaItem())
         _state.update { it.copy(queue = queueTracks.toList()) }
+        scheduleUpcomingPlexPreload()
     }
 
     fun appendToQueue(track: TrackEntity) {
@@ -428,6 +510,7 @@ class PlaybackController(
         queueTracks.add(track)
         player.addMediaItem(track.toMediaItem())
         _state.update { it.copy(queue = queueTracks.toList()) }
+        scheduleUpcomingPlexPreload()
     }
 
     fun jumpToQueueIndex(index: Int) {
@@ -490,25 +573,75 @@ class PlaybackController(
                 isPlaying = player.isPlaying
             )
         }
+        scheduleUpcomingPlexPreload()
+    }
+
+    private fun scheduleUpcomingPlexPreload() {
+        val count = plexPreloadNextCount.coerceIn(0, 3)
+        if (count <= 0 || !PlexStreamCacheManager.isEnabled()) return
+        val currentIdx = _state.value.currentIndex
+        if (currentIdx < 0 || queueTracks.isEmpty()) return
+
+        val upcoming = buildList {
+            for (offset in 1..count) {
+                val nextTrack = queueTracks.getOrNull(currentIdx + offset) ?: break
+                if (nextTrack.isPlexTrack &&
+                    !nextTrack.isDownloadedPlexTrack &&
+                    (nextTrack.mediaUri.startsWith("http://", ignoreCase = true) ||
+                        nextTrack.mediaUri.startsWith("https://", ignoreCase = true))
+                ) {
+                    add(nextTrack)
+                }
+            }
+        }
+        if (upcoming.isEmpty()) return
+
+        preloadJob?.cancel()
+        preloadJob = scope.launch(Dispatchers.IO) {
+            // Brief settle delay so active track startup gets full network priority first
+            delay(1_200L)
+            var cachedAny = false
+            for (track in upcoming) {
+                if (!isActive) break
+                val cacheKey = PlexStreamCacheManager.buildCacheKey(track.fileId, track.mediaUri)
+                if (!PlexStreamCacheManager.hasCachedFile(cacheKey)) {
+                    val ok = PlexStreamCacheManager.prefetchStream(
+                        context = appContext,
+                        streamUrl = track.mediaUri,
+                        cacheKey = cacheKey
+                    )
+                    if (ok) cachedAny = true
+                }
+            }
+            if (cachedAny) {
+                onStreamCacheUpdated()
+            }
+        }
     }
 
     private fun startPositionPolling() {
-        if (positionJob?.isActive == true) return
+        if (!isForegroundActive || positionJob?.isActive == true) return
         positionJob = scope.launch {
-            while (isActive) {
+            while (isActive && isForegroundActive) {
                 val player = controller
-                if (player != null) {
-                    val dur = player.duration.takeIf { it > 0L }
-                        ?: _state.value.currentTrack?.durationMs ?: 0L
+                if (player == null || !player.isPlaying) {
+                    break
+                }
+                val dur = player.duration.takeIf { it > 0L }
+                    ?: _state.value.currentTrack?.durationMs ?: 0L
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                val prev = _state.value
+                if (prev.positionMs != pos || prev.durationMs != dur) {
                     _state.update {
                         it.copy(
-                            positionMs = player.currentPosition.coerceAtLeast(0L),
+                            positionMs = pos,
                             durationMs = dur
                         )
                     }
                 }
                 delay(500L)
             }
+            positionJob = null
         }
     }
 
@@ -517,6 +650,7 @@ class PlaybackController(
         positionJob = null
     }
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     private fun TrackEntity.toMediaItem(): MediaItem {
         val resolvedUri = mediaUri
         val metadata = MediaMetadata.Builder()
@@ -529,9 +663,23 @@ class PlaybackController(
                 }
             }
             .build()
+        val isPlexHttpStream = isPlexTrack &&
+            !isDownloadedPlexTrack &&
+            (resolvedUri.startsWith("http://", ignoreCase = true) ||
+                resolvedUri.startsWith("https://", ignoreCase = true))
         return MediaItem.Builder()
             .setMediaId(fileId)
             .setUri(resolvedUri)
+            .apply {
+                if (isPlexHttpStream) {
+                    setCustomCacheKey(PlexStreamCacheManager.buildCacheKey(fileId, resolvedUri))
+                }
+                if (PlexApiClient.isPlexUniversalTranscodeUrl(resolvedUri) ||
+                    com.example.subsonic.SubsonicApiClient.isTranscodedStreamUrl(resolvedUri)
+                ) {
+                    setMimeType(MimeTypes.AUDIO_MPEG)
+                }
+            }
             .setMediaMetadata(metadata)
             .build()
     }

@@ -43,6 +43,75 @@ class SpotifyApiClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    @Volatile
+    private var artistAlbumsMaxLimit: Int = 50
+    @Volatile
+    private var savedAlbumsMaxLimit: Int = 50
+    @Volatile
+    private var albumTracksMaxLimit: Int = 50
+    @Volatile
+    private var likedSongsMaxLimit: Int = 50
+    @Volatile
+    private var followedArtistsMaxLimit: Int = 50
+    @Volatile
+    private var playlistsMaxLimit: Int = 50
+    @Volatile
+    private var playlistItemsMaxLimit: Int = 100
+
+    private fun isLimitOrBadRequestError(err: Throwable?): Boolean {
+        val msg = err?.message.orEmpty()
+        return msg.contains("limit", ignoreCase = true) ||
+            msg.contains("400", ignoreCase = true) ||
+            msg.contains("bad request", ignoreCase = true) ||
+            msg.contains("invalid", ignoreCase = true)
+    }
+
+    private suspend fun executePaginatedWithLimitFallback(
+        nextUrl: String?,
+        requestedLimit: Int,
+        currentMaxLimit: Int,
+        onUpdateMaxLimit: (Int) -> Unit,
+        urlForLimit: (Int) -> String,
+        maxRateLimitRetries: Int = MAX_RATE_LIMIT_RETRIES,
+        maxRetryWaitSeconds: Long = 15L
+    ): Result<JsonElement> {
+        if (!nextUrl.isNullOrBlank() && isTrustedSpotifyApiUrl(nextUrl)) {
+            return executeJson(
+                method = "GET",
+                url = nextUrl,
+                maxRateLimitRetries = maxRateLimitRetries,
+                maxRetryWaitSeconds = maxRetryWaitSeconds
+            )
+        }
+        val effectiveLimit = requestedLimit.coerceIn(1, currentMaxLimit)
+        var res = executeJson(
+            method = "GET",
+            url = urlForLimit(effectiveLimit),
+            maxRateLimitRetries = maxRateLimitRetries,
+            maxRetryWaitSeconds = maxRetryWaitSeconds
+        )
+        if (res.isSuccess || !isLimitOrBadRequestError(res.exceptionOrNull())) {
+            return res
+        }
+        val fallbackSteps = listOf(20, 10).filter { it < effectiveLimit }
+        for (stepLimit in fallbackSteps) {
+            val fallbackRes = executeJson(
+                method = "GET",
+                url = urlForLimit(stepLimit),
+                maxRateLimitRetries = maxRateLimitRetries,
+                maxRetryWaitSeconds = maxRetryWaitSeconds
+            )
+            if (fallbackRes.isSuccess) {
+                onUpdateMaxLimit(stepLimit)
+                return fallbackRes
+            }
+            res = fallbackRes
+            if (!isLimitOrBadRequestError(fallbackRes.exceptionOrNull())) {
+                break
+            }
+        }
+        return res
+    }
 
     suspend fun getCurrentUserProfile(): Result<SpotifyUserProfile> {
         return executeJson("GET", "$API_BASE/me").map { root ->
@@ -57,11 +126,18 @@ class SpotifyApiClient(
     }
 
     suspend fun getLikedSongs(nextUrl: String? = null, limit: Int = 50): Result<SpotifyPageResult<SpotifyTrackItem>> {
-        val url = validatedApiUrlOrDefault(nextUrl, "$API_BASE/me/tracks?limit=${limit.coerceIn(1, 50)}")
-        return executeJson("GET", url).map { root ->
+        return executePaginatedWithLimitFallback(
+            nextUrl = nextUrl,
+            requestedLimit = limit.coerceIn(1, 50),
+            currentMaxLimit = likedSongsMaxLimit,
+            onUpdateMaxLimit = { likedSongsMaxLimit = it },
+            urlForLimit = { lim -> "$API_BASE/me/tracks?limit=$lim" }
+        ).map { root ->
             val obj = root.jsonObject
             val items = obj.arr("items").mapNotNull { entry ->
-                entry.objOrNull()?.get("track")?.objOrNull()?.toTrackItem()
+                val entryObj = entry.objOrNull() ?: return@mapNotNull null
+                val trackObj = entryObj["track"]?.objOrNull() ?: entryObj["item"]?.objOrNull() ?: entryObj
+                trackObj.toTrackItem()
             }
             SpotifyPageResult(
                 items = items,
@@ -72,18 +148,28 @@ class SpotifyApiClient(
     }
 
     suspend fun getSavedAlbums(nextUrl: String? = null, limit: Int = 50): Result<SpotifyPageResult<SpotifyAlbumItem>> {
-        val url = validatedApiUrlOrDefault(nextUrl, "$API_BASE/me/albums?limit=${limit.coerceIn(1, 50)}")
-        return executeJson("GET", url).map { root ->
-            val obj = root.jsonObject
-            val items = obj.arr("items").mapNotNull { entry ->
-                entry.objOrNull()?.get("album")?.objOrNull()?.toAlbumItem()
-            }
-            SpotifyPageResult(
-                items = items,
-                nextUrl = obj.strOrNull("next")?.takeIf { isTrustedSpotifyApiUrl(it) },
-                total = obj.int("total", items.size)
-            )
+        return executePaginatedWithLimitFallback(
+            nextUrl = nextUrl,
+            requestedLimit = limit.coerceIn(1, 50),
+            currentMaxLimit = savedAlbumsMaxLimit,
+            onUpdateMaxLimit = { savedAlbumsMaxLimit = it },
+            urlForLimit = { lim -> "$API_BASE/me/albums?limit=$lim" }
+        ).map { root ->
+            parseSavedAlbumsPage(root.jsonObject)
         }
+    }
+
+    internal fun parseSavedAlbumsPage(obj: JsonObject): SpotifyPageResult<SpotifyAlbumItem> {
+        val items = obj.arr("items").mapNotNull { entry ->
+            val entryObj = entry.objOrNull() ?: return@mapNotNull null
+            val albumObj = entryObj["album"]?.objOrNull() ?: entryObj
+            albumObj.toAlbumItem()
+        }
+        return SpotifyPageResult(
+            items = items,
+            nextUrl = obj.strOrNull("next")?.takeIf { isTrustedSpotifyApiUrl(it) },
+            total = obj.int("total", items.size)
+        )
     }
 
     suspend fun getAlbumTracksPage(
@@ -92,8 +178,13 @@ class SpotifyApiClient(
         limit: Int = 50
     ): Result<SpotifyPageResult<SpotifyTrackItem>> {
         val safeId = Uri.encode(album.id)
-        val url = validatedApiUrlOrDefault(nextUrl, "$API_BASE/albums/$safeId/tracks?limit=${limit.coerceIn(1, 50)}")
-        return executeJson("GET", url).map { root ->
+        return executePaginatedWithLimitFallback(
+            nextUrl = nextUrl,
+            requestedLimit = limit.coerceIn(1, 50),
+            currentMaxLimit = albumTracksMaxLimit,
+            onUpdateMaxLimit = { albumTracksMaxLimit = it },
+            urlForLimit = { lim -> "$API_BASE/albums/$safeId/tracks?limit=$lim" }
+        ).map { root ->
             val obj = root.jsonObject
             val items = obj.arr("items").mapNotNull { el ->
                 el.objOrNull()?.toTrackItem(
@@ -113,8 +204,13 @@ class SpotifyApiClient(
     }
 
     suspend fun getFollowedArtists(nextUrl: String? = null, limit: Int = 50): Result<SpotifyPageResult<SpotifyArtistItem>> {
-        val url = validatedApiUrlOrDefault(nextUrl, "$API_BASE/me/following?type=artist&limit=${limit.coerceIn(1, 50)}")
-        return executeJson("GET", url).map { root ->
+        return executePaginatedWithLimitFallback(
+            nextUrl = nextUrl,
+            requestedLimit = limit.coerceIn(1, 50),
+            currentMaxLimit = followedArtistsMaxLimit,
+            onUpdateMaxLimit = { followedArtistsMaxLimit = it },
+            urlForLimit = { lim -> "$API_BASE/me/following?type=artist&limit=$lim" }
+        ).map { root ->
             val artistsObj = root.jsonObject["artists"]?.objOrNull() ?: return@map SpotifyPageResult(emptyList(), null, 0)
             val items = artistsObj.arr("items").mapNotNull { el ->
                 el.objOrNull()?.toArtistItem()
@@ -129,8 +225,13 @@ class SpotifyApiClient(
     }
 
     suspend fun getPlaylists(nextUrl: String? = null, limit: Int = 50): Result<SpotifyPageResult<SpotifyPlaylistItem>> {
-        val url = validatedApiUrlOrDefault(nextUrl, "$API_BASE/me/playlists?limit=${limit.coerceIn(1, 50)}")
-        return executeJson("GET", url).map { root ->
+        return executePaginatedWithLimitFallback(
+            nextUrl = nextUrl,
+            requestedLimit = limit.coerceIn(1, 50),
+            currentMaxLimit = playlistsMaxLimit,
+            onUpdateMaxLimit = { playlistsMaxLimit = it },
+            urlForLimit = { lim -> "$API_BASE/me/playlists?limit=$lim" }
+        ).map { root ->
             val obj = root.jsonObject
             val items = obj.arr("items").mapNotNull { el ->
                 el.objOrNull()?.toPlaylistItem()
@@ -153,14 +254,24 @@ class SpotifyApiClient(
         val safeLimit = limit.coerceIn(1, 10)
         val encoded = Uri.encode(trimmed)
         val url = "$API_BASE/search?q=$encoded&type=track,artist,album,playlist&limit=$safeLimit"
-        return executeJson("GET", url).map { root ->
+        return executeJson(
+            method = "GET",
+            url = url,
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).map { root ->
             parseSearchResults(trimmed, root.jsonObject)
         }
     }
 
     suspend fun getArtist(artistId: String): Result<SpotifyArtistItem> {
         val safeId = Uri.encode(artistId.trim())
-        return executeJson("GET", "$API_BASE/artists/$safeId").mapCatching { root ->
+        return executeJson(
+            method = "GET",
+            url = "$API_BASE/artists/$safeId",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).mapCatching { root ->
             root.jsonObject.toArtistItem() ?: error("Could not parse Spotify artist.")
         }
     }
@@ -171,7 +282,12 @@ class SpotifyApiClient(
      */
     suspend fun getArtistTopTracks(artistId: String, artistName: String): Result<List<SpotifyTrackItem>> {
         val safeId = Uri.encode(artistId.trim())
-        val direct = executeJson("GET", "$API_BASE/artists/$safeId/top-tracks").map { root ->
+        val direct = executeJson(
+            method = "GET",
+            url = "$API_BASE/artists/$safeId/top-tracks",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).map { root ->
             root.jsonObject.arr("tracks").mapNotNull { it.objOrNull()?.toTrackItem() }
         }
         val directTracks = direct.getOrNull().orEmpty()
@@ -182,7 +298,12 @@ class SpotifyApiClient(
         val cleanName = artistName.trim().replace("\"", "")
         if (cleanName.isBlank()) return direct
         val query = Uri.encode("artist:\"$cleanName\"")
-        val searchFallback = executeJson("GET", "$API_BASE/search?q=$query&type=track&limit=10").map { root ->
+        val searchFallback = executeJson(
+            method = "GET",
+            url = "$API_BASE/search?q=$query&type=track&limit=10",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).map { root ->
             val items = root.jsonObject["tracks"]?.objOrNull()?.arr("items")
                 ?.mapNotNull { it.objOrNull()?.toTrackItem() }
                 .orEmpty()
@@ -197,8 +318,8 @@ class SpotifyApiClient(
 
     /**
      * Fetches a single paginated slice of an artist's discography.
-     * Tries the requested limit (up to 50) first and automatically falls back to `limit=10`
-     * if Spotify Personal Tier / Dev Mode rejects larger page sizes.
+     * Remembers if Spotify Personal Tier / Dev Mode caps `limit` at 10 (HTTP 400) so we never
+     * waste duplicate calls or blindly retry on HTTP 429 rate limits.
      */
     suspend fun getArtistAlbumsPage(
         artistId: String,
@@ -207,18 +328,26 @@ class SpotifyApiClient(
         limit: Int = 50
     ): Result<SpotifyPageResult<SpotifyAlbumItem>> {
         val safeId = Uri.encode(artistId.trim())
-        val safeGroups = Uri.encode(includeGroups)
-        val safeLimit = limit.coerceIn(1, 50)
-        val url = validatedApiUrlOrDefault(
-            nextUrl,
-            "$API_BASE/artists/$safeId/albums?include_groups=$safeGroups&limit=$safeLimit"
+        val sanitizedGroups = sanitizeIncludeGroups(includeGroups)
+        var res = executePaginatedWithLimitFallback(
+            nextUrl = nextUrl,
+            requestedLimit = limit.coerceIn(1, 50),
+            currentMaxLimit = artistAlbumsMaxLimit,
+            onUpdateMaxLimit = { artistAlbumsMaxLimit = it },
+            urlForLimit = { lim -> "$API_BASE/artists/$safeId/albums?include_groups=$sanitizedGroups&limit=$lim" },
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
         )
-        var res = executeJson("GET", url)
-        if (res.isFailure && nextUrl.isNullOrBlank() && safeLimit > 10) {
-            val fallbackUrl = "$API_BASE/artists/$safeId/albums?include_groups=$safeGroups&limit=10"
-            val fallbackRes = executeJson("GET", fallbackUrl)
-            if (fallbackRes.isSuccess) {
-                res = fallbackRes
+        if (res.isFailure && nextUrl.isNullOrBlank() && isLimitOrBadRequestError(res.exceptionOrNull())) {
+            val bareFallback = executeJson(
+                method = "GET",
+                url = "$API_BASE/artists/$safeId/albums?limit=10",
+                maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+                maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+            )
+            if (bareFallback.isSuccess) {
+                artistAlbumsMaxLimit = 10
+                res = bareFallback
             }
         }
         return res.map { root ->
@@ -229,6 +358,78 @@ class SpotifyApiClient(
                 nextUrl = obj.strOrNull("next")?.takeIf { isTrustedSpotifyApiUrl(it) },
                 total = obj.int("total", items.size)
             )
+        }
+    }
+
+    /**
+     * Fallback discography search when `/v1/artists/{id}/albums` fails or is rate-limited/restricted.
+     * Uses Personal Tier safe `limit <= 10` catalog search (`artist:"..."`).
+     */
+    suspend fun searchArtistAlbumsFallback(
+        artistId: String,
+        artistName: String,
+        limit: Int = 10
+    ): Result<List<SpotifyAlbumItem>> {
+        val cleanName = artistName.trim().replace("\"", "")
+        if (cleanName.isBlank()) return Result.success(emptyList())
+        val safeLimit = limit.coerceIn(1, 10)
+        val encoded = Uri.encode("artist:\"$cleanName\"")
+        return executeJson(
+            method = "GET",
+            url = "$API_BASE/search?q=$encoded&type=album&limit=$safeLimit",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).map { root ->
+            val items = root.jsonObject["albums"]?.objOrNull()?.arr("items")
+                ?.mapNotNull { it.objOrNull()?.toAlbumItem() }
+                .orEmpty()
+            val exactMatches = items.filter { alb ->
+                alb.artists.contains(cleanName, ignoreCase = true)
+            }
+            mergeAndDeduplicateArtistAlbums(
+                emptyList(),
+                if (exactMatches.isNotEmpty()) exactMatches else items
+            )
+        }
+    }
+
+    /**
+     * Fallback track lookup when `/v1/albums/{id}` and `/v1/albums/{id}/tracks` fail or are rate-limited.
+     */
+    suspend fun searchAlbumTracksFallback(
+        albumId: String,
+        albumName: String,
+        artistName: String,
+        limit: Int = 10
+    ): Result<List<SpotifyTrackItem>> {
+        val cleanAlbum = albumName.trim().replace("\"", "")
+        val cleanArtist = artistName.substringBefore(",").trim().replace("\"", "")
+        if (cleanAlbum.isBlank()) return Result.success(emptyList())
+        val safeLimit = limit.coerceIn(1, 10)
+        val rawQuery = if (cleanArtist.isNotBlank() && !cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
+            "album:\"$cleanAlbum\" artist:\"$cleanArtist\""
+        } else {
+            "album:\"$cleanAlbum\""
+        }
+        val encoded = Uri.encode(rawQuery)
+        return executeJson(
+            method = "GET",
+            url = "$API_BASE/search?q=$encoded&type=track&limit=$safeLimit",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).map { root ->
+            val items = root.jsonObject["tracks"]?.objOrNull()?.arr("items")
+                ?.mapNotNull { it.objOrNull()?.toTrackItem() }
+                .orEmpty()
+            val exactMatches = items.filter { track ->
+                track.albumId == albumId || track.albumName.equals(cleanAlbum, ignoreCase = true)
+            }
+            (if (exactMatches.isNotEmpty()) exactMatches else items)
+                .distinctBy { it.uri }
+                .sortedWith(
+                    compareBy<SpotifyTrackItem> { it.discNumber.takeIf { d -> d > 0 } ?: 1 }
+                        .thenBy { it.trackNumber.takeIf { n -> n > 0 } ?: Int.MAX_VALUE }
+                )
         }
     }
 
@@ -269,7 +470,12 @@ class SpotifyApiClient(
 
     suspend fun getAlbum(albumId: String): Result<SpotifyAlbumItem> {
         val safeId = Uri.encode(albumId.trim())
-        return executeJson("GET", "$API_BASE/albums/$safeId").mapCatching { root ->
+        return executeJson(
+            method = "GET",
+            url = "$API_BASE/albums/$safeId",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).mapCatching { root ->
             root.jsonObject.toAlbumItem() ?: error("Could not parse Spotify album.")
         }
     }
@@ -277,14 +483,24 @@ class SpotifyApiClient(
     suspend fun getPlaylistSummary(playlistId: String): Result<SpotifyPlaylistItem> {
         val safeId = Uri.encode(playlistId.trim())
         val fields = Uri.encode("id,uri,name,description,images,owner(display_name,id),tracks(total)")
-        return executeJson("GET", "$API_BASE/playlists/$safeId?fields=$fields").mapCatching { root ->
+        return executeJson(
+            method = "GET",
+            url = "$API_BASE/playlists/$safeId?fields=$fields",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).mapCatching { root ->
             root.jsonObject.toPlaylistItem() ?: error("Could not parse Spotify playlist.")
         }
     }
 
     suspend fun getRecentlyPlayedWithContexts(limit: Int = 30): Result<SpotifyRecentlyPlayedResponse> {
         val safeLimit = limit.coerceIn(1, 50)
-        return executeJson("GET", "$API_BASE/me/player/recently-played?limit=$safeLimit").map { root ->
+        return executeJson(
+            method = "GET",
+            url = "$API_BASE/me/player/recently-played?limit=$safeLimit",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).map { root ->
             val items = root.jsonObject.arr("items")
             val tracks = mutableListOf<SpotifyTrackItem>()
             val contextUris = mutableListOf<String>()
@@ -313,7 +529,12 @@ class SpotifyApiClient(
     ): Result<List<SpotifyTrackItem>> {
         val safeLimit = limit.coerceIn(1, 20)
         val safeRange = Uri.encode(timeRange)
-        return executeJson("GET", "$API_BASE/me/top/tracks?time_range=$safeRange&limit=$safeLimit").map { root ->
+        return executeJson(
+            method = "GET",
+            url = "$API_BASE/me/top/tracks?time_range=$safeRange&limit=$safeLimit",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).map { root ->
             root.jsonObject.arr("items").mapNotNull { it.objOrNull()?.toTrackItem() }
         }
     }
@@ -324,14 +545,24 @@ class SpotifyApiClient(
     ): Result<List<SpotifyArtistItem>> {
         val safeLimit = limit.coerceIn(1, 20)
         val safeRange = Uri.encode(timeRange)
-        return executeJson("GET", "$API_BASE/me/top/artists?time_range=$safeRange&limit=$safeLimit").map { root ->
+        return executeJson(
+            method = "GET",
+            url = "$API_BASE/me/top/artists?time_range=$safeRange&limit=$safeLimit",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).map { root ->
             root.jsonObject.arr("items").mapNotNull { it.objOrNull()?.toArtistItem() }
         }
     }
 
     suspend fun getNewReleases(limit: Int = 10): Result<List<SpotifyAlbumItem>> {
         val safeLimit = limit.coerceIn(1, 20)
-        return executeJson("GET", "$API_BASE/browse/new-releases?limit=$safeLimit").map { root ->
+        return executeJson(
+            method = "GET",
+            url = "$API_BASE/browse/new-releases?limit=$safeLimit",
+            maxRateLimitRetries = 0,
+            maxRetryWaitSeconds = 1L
+        ).map { root ->
             root.jsonObject["albums"]?.objOrNull()?.arr("items")
                 ?.mapNotNull { it.objOrNull()?.toAlbumItem() }
                 .orEmpty()
@@ -346,7 +577,12 @@ class SpotifyApiClient(
         if (trimmed.isBlank()) return Result.success(emptyList())
         val safeLimit = limit.coerceIn(1, 10)
         val encoded = Uri.encode(trimmed)
-        return executeJson("GET", "$API_BASE/search?q=$encoded&type=playlist&limit=$safeLimit").map { root ->
+        return executeJson(
+            method = "GET",
+            url = "$API_BASE/search?q=$encoded&type=playlist&limit=$safeLimit",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).map { root ->
             root.jsonObject["playlists"]?.objOrNull()?.arr("items")
                 ?.mapNotNull { it.objOrNull()?.toPlaylistItem() }
                 .orEmpty()
@@ -364,7 +600,12 @@ class SpotifyApiClient(
         if (cleanGenre.isBlank()) return Result.success(emptyList<SpotifyArtistItem>() to emptyList())
         val safeLimit = limit.coerceIn(1, 10)
         val encoded = Uri.encode("genre:\"$cleanGenre\"")
-        return executeJson("GET", "$API_BASE/search?q=$encoded&type=artist,album&limit=$safeLimit").map { root ->
+        return executeJson(
+            method = "GET",
+            url = "$API_BASE/search?q=$encoded&type=artist,album&limit=$safeLimit",
+            maxRateLimitRetries = INTERACTIVE_RATE_LIMIT_RETRIES,
+            maxRetryWaitSeconds = INTERACTIVE_MAX_RETRY_WAIT_SEC
+        ).map { root ->
             val obj = root.jsonObject
             val artists = obj["artists"]?.objOrNull()?.arr("items")
                 ?.mapNotNull { it.objOrNull()?.toArtistItem() }
@@ -386,17 +627,25 @@ class SpotifyApiClient(
         limit: Int = 100
     ): Result<SpotifyPageResult<SpotifyTrackItem>> {
         val safeId = Uri.encode(playlistId)
-        val safeLimit = limit.coerceIn(1, 100)
-        val primaryUrl = validatedApiUrlOrDefault(
-            nextUrl,
-            "$API_BASE/playlists/$safeId/items?limit=$safeLimit&additional_types=track"
+        val safeLimit = limit.coerceIn(1, playlistItemsMaxLimit)
+        val primaryResult = executePaginatedWithLimitFallback(
+            nextUrl = nextUrl,
+            requestedLimit = safeLimit,
+            currentMaxLimit = playlistItemsMaxLimit,
+            onUpdateMaxLimit = { playlistItemsMaxLimit = it },
+            urlForLimit = { lim -> "$API_BASE/playlists/$safeId/items?limit=$lim&additional_types=track" }
         )
-        val primaryResult = executeJson("GET", primaryUrl)
         val resolvedRoot = if (primaryResult.isSuccess || !nextUrl.isNullOrBlank()) {
             primaryResult
         } else {
             // Fallback to /tracks endpoint if /items returned an error on the initial page
-            executeJson("GET", "$API_BASE/playlists/$safeId/tracks?limit=$safeLimit&additional_types=track")
+            executePaginatedWithLimitFallback(
+                nextUrl = null,
+                requestedLimit = safeLimit,
+                currentMaxLimit = playlistItemsMaxLimit,
+                onUpdateMaxLimit = { playlistItemsMaxLimit = it },
+                urlForLimit = { lim -> "$API_BASE/playlists/$safeId/tracks?limit=$lim&additional_types=track" }
+            )
         }
 
         return resolvedRoot.map { root ->
@@ -695,8 +944,20 @@ class SpotifyApiClient(
         return executeUnit("PUT", "$API_BASE/me/player/volume?volume_percent=$clamped$deviceParam", EMPTY_JSON_BODY)
     }
 
-    private suspend fun executeJson(method: String, url: String, body: RequestBody? = null): Result<JsonElement> {
-        return executeRaw(method, url, body).mapCatching { raw ->
+    private suspend fun executeJson(
+        method: String,
+        url: String,
+        body: RequestBody? = null,
+        maxRateLimitRetries: Int = MAX_RATE_LIMIT_RETRIES,
+        maxRetryWaitSeconds: Long = 15L
+    ): Result<JsonElement> {
+        return executeRaw(
+            method = method,
+            url = url,
+            body = body,
+            maxRateLimitRetries = maxRateLimitRetries,
+            maxRetryWaitSeconds = maxRetryWaitSeconds
+        ).mapCatching { raw ->
             if (raw.isBlank()) JsonObject(emptyMap()) else json.parseToJsonElement(raw)
         }
     }
@@ -710,7 +971,9 @@ class SpotifyApiClient(
         url: String,
         body: RequestBody?,
         allowRetryOn401: Boolean = true,
-        rateLimitAttempt: Int = 0
+        rateLimitAttempt: Int = 0,
+        maxRateLimitRetries: Int = MAX_RATE_LIMIT_RETRIES,
+        maxRetryWaitSeconds: Long = 15L
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!isTrustedSpotifyApiUrl(url)) {
             return@withContext Result.failure(SecurityException("Blocked request to untrusted host."))
@@ -737,9 +1000,14 @@ class SpotifyApiClient(
                     response.code == 401 && allowRetryOn401 -> {
                         shouldRefreshToken = true
                     }
-                    response.code == 429 && rateLimitAttempt < MAX_RATE_LIMIT_RETRIES -> {
+                    response.code == 429 && rateLimitAttempt < maxRateLimitRetries -> {
                         val headerVal = response.header("Retry-After")?.trim()?.toLongOrNull()
-                        retryAfterSeconds = (headerVal ?: (2L * (rateLimitAttempt + 1))).coerceIn(1L, 15L)
+                        val computedWait = headerVal ?: (2L * (rateLimitAttempt + 1))
+                        if (computedWait <= maxRetryWaitSeconds) {
+                            retryAfterSeconds = computedWait.coerceAtLeast(1L)
+                        } else {
+                            finalResult = Result.failure(IllegalStateException(parseSpotifyErrorMessage(responseText, 429)))
+                        }
                     }
                     response.isSuccessful -> {
                         finalResult = Result.success(responseText)
@@ -759,7 +1027,9 @@ class SpotifyApiClient(
                         url = url,
                         body = body,
                         allowRetryOn401 = false,
-                        rateLimitAttempt = rateLimitAttempt
+                        rateLimitAttempt = rateLimitAttempt,
+                        maxRateLimitRetries = maxRateLimitRetries,
+                        maxRetryWaitSeconds = maxRetryWaitSeconds
                     )
                 }
                 return@withContext Result.failure(
@@ -774,11 +1044,15 @@ class SpotifyApiClient(
                     url = url,
                     body = body,
                     allowRetryOn401 = allowRetryOn401,
-                    rateLimitAttempt = rateLimitAttempt + 1
+                    rateLimitAttempt = rateLimitAttempt + 1,
+                    maxRateLimitRetries = maxRateLimitRetries,
+                    maxRetryWaitSeconds = maxRetryWaitSeconds
                 )
             }
 
             finalResult ?: Result.failure(IllegalStateException("Unexpected Spotify API response."))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(
                 IllegalStateException(e.localizedMessage ?: "Network error contacting Spotify Web API.")
@@ -854,7 +1128,8 @@ class SpotifyApiClient(
             albumArtUrl = albumObj?.firstImageUrl() ?: fallbackAlbumArt,
             releaseYear = albumReleaseYear,
             durationMs = this["duration_ms"]?.jsonPrimitive?.longOrNull ?: 0L,
-            trackNumber = int("track_number", 0)
+            trackNumber = int("track_number", 0),
+            discNumber = int("disc_number", 0)
         )
     }
 
@@ -872,7 +1147,7 @@ class SpotifyApiClient(
         val albumName = str("name").ifBlank { "Unknown Album" }
 
         // Parse inline tracks bundled inside GET /v1/me/albums so we avoid redundant per-album calls
-        val tracksObj = this["tracks"]?.objOrNull()
+        val tracksObj = this["tracks"]?.objOrNull() ?: this["items"]?.objOrNull()
         val inlineTracks = tracksObj?.arr("items")?.mapNotNull { el ->
             el.objOrNull()?.toTrackItem(
                 fallbackAlbumId = id,
@@ -894,7 +1169,7 @@ class SpotifyApiClient(
             totalTracks = int("total_tracks", inlineTracks.size),
             inlineTracks = inlineTracks,
             inlineTracksNextUrl = inlineNextUrl,
-            albumType = strOrNull("album_type"),
+            albumType = strOrNull("album_type") ?: strOrNull("album_group"),
             releaseDate = releaseDate
         )
     }
@@ -977,12 +1252,23 @@ class SpotifyApiClient(
     companion object {
         private const val API_BASE = "https://api.spotify.com/v1"
         private const val MAX_RATE_LIMIT_RETRIES = 4
+        private const val INTERACTIVE_RATE_LIMIT_RETRIES = 1
+        private const val INTERACTIVE_MAX_RETRY_WAIT_SEC = 4L
+        private val ALLOWED_INCLUDE_GROUPS = setOf("album", "single", "compilation", "appears_on")
         private val EMPTY_JSON_BODY = ByteArray(0).toRequestBody("application/json".toMediaType())
         private val SPOTIFY_URI_REGEX = Regex("^spotify:(track|album|artist|playlist|episode|show):[A-Za-z0-9]{10,40}$")
         private val SPOTIFY_TRACK_URI_REGEX = Regex("^spotify:track:([A-Za-z0-9]{10,40})$")
         private val SPOTIFY_ALBUM_URI_REGEX = Regex("^spotify:album:([A-Za-z0-9]{10,40})$")
         private val SPOTIFY_ARTIST_URI_REGEX = Regex("^spotify:artist:([A-Za-z0-9]{10,40})$")
         private val SPOTIFY_PLAYLIST_URI_REGEX = Regex("^spotify:playlist:([A-Za-z0-9]{10,40})$")
+
+        fun sanitizeIncludeGroups(raw: String): String {
+            val tokens = raw.split(',')
+                .map { it.trim().lowercase() }
+                .filter { it in ALLOWED_INCLUDE_GROUPS }
+                .distinct()
+            return if (tokens.isNotEmpty()) tokens.joinToString(",") else "album,single,compilation"
+        }
 
         fun isTrustedSpotifyApiUrl(url: String): Boolean {
             val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false

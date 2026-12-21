@@ -3,9 +3,11 @@ package com.example.ui.screens.wmp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -26,12 +28,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Equalizer
@@ -45,8 +53,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,8 +93,8 @@ import com.example.ui.theme.SplineSansMonoFamily
 
 internal enum class WmpLibraryCategory(val label: String) {
     HOME("Home"),
-    ALBUMS("Albums"),
     ARTISTS("Artists"),
+    ALBUMS("Albums"),
     SONGS("All music"),
     PLAYLISTS("Playlists"),
     FAVORITES("Favourites"),
@@ -103,6 +115,7 @@ private val Win7ClientCanvasBrush = Brush.verticalGradient(
 @Composable
 internal fun WmpLibraryBrowser(
     category: WmpLibraryCategory,
+    visibleCategories: List<WmpLibraryCategory>,
     searchQuery: String,
     libraryState: CadenceLibraryState,
     spotifyState: SpotifyUiState,
@@ -113,12 +126,22 @@ internal fun WmpLibraryBrowser(
     imageLoader: ImageLoader,
     topChromePadding: Dp,
     bottomChromePadding: Dp,
+    homeListState: LazyListState,
+    albumsGridState: LazyGridState,
+    artistsListState: LazyListState,
+    songsListState: LazyListState,
+    favoritesListState: LazyListState,
+    genresListState: LazyListState,
+    onCategoryChanged: (WmpLibraryCategory) -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenGenre: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onPlayTracks: (List<TrackEntity>, Int, Boolean) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit = {},
+    onLongPressAlbum: (AlbumSummary) -> Unit = {},
+    onReshuffleHome: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val q = searchQuery.trim().lowercase()
@@ -144,6 +167,32 @@ internal fun WmpLibraryBrowser(
     val filteredGenres = remember(libraryState.genres, q) {
         if (q.isEmpty()) libraryState.genres
         else libraryState.genres.filter { it.name.lowercase().contains(q) }
+    }
+
+    val safeCategories = visibleCategories.ifEmpty { listOf(WmpLibraryCategory.ARTISTS) }
+    val selectedIndex = safeCategories.indexOf(category).coerceAtLeast(0)
+    val pagerState = rememberPagerState(
+        initialPage = selectedIndex,
+        pageCount = { safeCategories.size }
+    )
+    val latestCategory by rememberUpdatedState(category)
+    val latestOnCategoryChanged by rememberUpdatedState(onCategoryChanged)
+
+    LaunchedEffect(selectedIndex, safeCategories.size) {
+        if (pagerState.currentPage != selectedIndex && selectedIndex in 0 until safeCategories.size) {
+            pagerState.animateScrollToPage(selectedIndex)
+        }
+    }
+
+    LaunchedEffect(pagerState, safeCategories) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                val cat = safeCategories.getOrNull(settled) ?: return@collect
+                if (cat != latestCategory) {
+                    latestOnCategoryChanged(cat)
+                }
+            }
     }
 
     Box(
@@ -173,114 +222,141 @@ internal fun WmpLibraryBrowser(
             return@Box
         }
 
-        if (isSpotifyActive && category == WmpLibraryCategory.HOME) {
-            WmpSpotifyHomeView(
-                spotifyState = spotifyState,
-                currentPlayingTrackId = currentPlayingTrackId,
-                palette = palette,
-                imageLoader = imageLoader,
-                topChromePadding = topChromePadding,
-                bottomChromePadding = bottomChromePadding,
-                actions = spotifyActions
-            )
-            return@Box
-        }
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("wmp_library_pager")
+        ) { pageIndex ->
+            val pageCategory = safeCategories.getOrElse(pageIndex) { WmpLibraryCategory.HOME }
 
-        if (isSpotifyActive && category == WmpLibraryCategory.PLAYLISTS) {
-            WmpSpotifyPlaylistsView(
-                playlists = spotifyState.playlists,
-                searchQuery = searchQuery,
-                imageLoader = imageLoader,
-                topChromePadding = topChromePadding,
-                bottomChromePadding = bottomChromePadding,
-                onOpenPlaylist = spotifyActions.onOpenPlaylist
-            )
-            return@Box
-        }
-
-        if (libraryState.tracks.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(
-                        top = topChromePadding + 24.dp,
-                        bottom = bottomChromePadding + 24.dp,
-                        start = 24.dp,
-                        end = 24.dp
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.MusicNote,
-                        contentDescription = null,
-                        tint = Color(0xFF3E6A9E),
-                        modifier = Modifier.size(44.dp)
-                    )
-                    Text(
-                        text = "Your Windows Media Player library is empty",
-                        fontFamily = OpenSansFamily,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Win7Tokens.ControlPanelHeading,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "Open Settings to scan local device music or add folders.",
-                        fontFamily = OpenSansFamily,
-                        fontSize = 13.sp,
-                        color = Win7Tokens.TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                    WmpAeroGlossyButton(
-                        label = "Open Settings",
-                        selected = true,
-                        palette = palette,
-                        onClick = onOpenSettings
-                    )
-                }
+            if (pageCategory == WmpLibraryCategory.HOME) {
+                WmpHomeView(
+                    libraryState = libraryState,
+                    spotifyState = spotifyState,
+                    isSpotifyActive = isSpotifyActive,
+                    spotifyActions = spotifyActions,
+                    currentPlayingTrackId = currentPlayingTrackId,
+                    palette = palette,
+                    imageLoader = imageLoader,
+                    topChromePadding = topChromePadding,
+                    bottomChromePadding = bottomChromePadding,
+                    listState = homeListState,
+                    onOpenArtist = onOpenArtist,
+                    onOpenAlbum = onOpenAlbum,
+                    onOpenGenre = onOpenGenre,
+                    onOpenSettings = onOpenSettings,
+                    onPlayTracks = onPlayTracks,
+                    onToggleFavorite = onToggleFavorite,
+                    onLongPressTrack = onLongPressTrack,
+                    onLongPressAlbum = onLongPressAlbum,
+                    onReshuffleHome = onReshuffleHome
+                )
+                return@HorizontalPager
             }
-            return@Box
-        }
 
-        when (category) {
-            WmpLibraryCategory.HOME,
-            WmpLibraryCategory.PLAYLISTS,
-            WmpLibraryCategory.ALBUMS -> {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val cols = when {
-                        maxWidth >= 780.dp -> 4
-                        maxWidth >= 540.dp -> 3
-                        else -> 2
-                    }
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(cols),
-                        contentPadding = PaddingValues(
-                            top = topChromePadding + 10.dp,
-                            bottom = bottomChromePadding + 16.dp,
-                            start = 6.dp,
-                            end = 6.dp
+            if (isSpotifyActive && pageCategory == WmpLibraryCategory.PLAYLISTS) {
+                WmpSpotifyPlaylistsView(
+                    playlists = spotifyState.playlists,
+                    searchQuery = searchQuery,
+                    imageLoader = imageLoader,
+                    topChromePadding = topChromePadding,
+                    bottomChromePadding = bottomChromePadding,
+                    onOpenPlaylist = spotifyActions.onOpenPlaylist
+                )
+                return@HorizontalPager
+            }
+
+            if (libraryState.tracks.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            top = topChromePadding + 24.dp,
+                            bottom = bottomChromePadding + 24.dp,
+                            start = 24.dp,
+                            end = 24.dp
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(filteredAlbums, key = { it.key }) { album ->
-                            WmpJewelCaseAlbumCard(
-                                album = album,
-                                imageLoader = imageLoader,
-                                onClick = { onOpenAlbum(album.key) }
-                            )
+                        Icon(
+                            imageVector = Icons.Outlined.MusicNote,
+                            contentDescription = null,
+                            tint = Color(0xFF3E6A9E),
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = "Your Windows Media Player library is empty",
+                            fontFamily = OpenSansFamily,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Win7Tokens.ControlPanelHeading,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Open Settings to scan local device music or add folders.",
+                            fontFamily = OpenSansFamily,
+                            fontSize = 13.sp,
+                            color = Win7Tokens.TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        WmpAeroGlossyButton(
+                            label = "Open Settings",
+                            selected = true,
+                            palette = palette,
+                            onClick = onOpenSettings
+                        )
+                    }
+                }
+                return@HorizontalPager
+            }
+
+            when (pageCategory) {
+                WmpLibraryCategory.HOME,
+                WmpLibraryCategory.PLAYLISTS,
+                WmpLibraryCategory.ALBUMS -> {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val cols = when {
+                            maxWidth >= 780.dp -> 4
+                            maxWidth >= 540.dp -> 3
+                            else -> 2
+                        }
+                        LazyVerticalGrid(
+                            state = albumsGridState,
+                            columns = GridCells.Fixed(cols),
+                            contentPadding = PaddingValues(
+                                top = topChromePadding + 10.dp,
+                                bottom = bottomChromePadding + 16.dp,
+                                start = 6.dp,
+                                end = 6.dp
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filteredAlbums, key = { it.key }) { album ->
+                                WmpJewelCaseAlbumCard(
+                                    album = album,
+                                    imageLoader = imageLoader,
+                                    onClick = { onOpenAlbum(album.key) },
+                                    onLongClick = {
+                                        if (album.tracks.any { it.isPlexTrack }) {
+                                            onLongPressAlbum(album)
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            WmpLibraryCategory.ARTISTS -> {
-                LazyColumn(
+                WmpLibraryCategory.ARTISTS -> {
+                    LazyColumn(
+                        state = artistsListState,
                     contentPadding = PaddingValues(
                         top = topChromePadding + 8.dp,
                         bottom = bottomChromePadding + 14.dp,
@@ -340,8 +416,9 @@ internal fun WmpLibraryBrowser(
                 }
             }
 
-            WmpLibraryCategory.SONGS -> {
-                LazyColumn(
+                WmpLibraryCategory.SONGS -> {
+                    LazyColumn(
+                        state = songsListState,
                     contentPadding = PaddingValues(
                         top = topChromePadding + 8.dp,
                         bottom = bottomChromePadding + 14.dp,
@@ -359,6 +436,7 @@ internal fun WmpLibraryBrowser(
                             imageLoader = imageLoader,
                             showArt = true,
                             onClick = { onPlayTracks(filteredTracks, idx, false) },
+                            onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
                             onToggleFavorite = { onToggleFavorite(track) }
                         )
                     }
@@ -399,6 +477,7 @@ internal fun WmpLibraryBrowser(
                     }
                 } else {
                     LazyColumn(
+                        state = favoritesListState,
                         contentPadding = PaddingValues(
                             top = topChromePadding + 8.dp,
                             bottom = bottomChromePadding + 14.dp,
@@ -416,6 +495,7 @@ internal fun WmpLibraryBrowser(
                                 imageLoader = imageLoader,
                                 showArt = true,
                                 onClick = { onPlayTracks(filteredFavorites, idx, false) },
+                                onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
                                 onToggleFavorite = { onToggleFavorite(track) }
                             )
                         }
@@ -423,49 +503,51 @@ internal fun WmpLibraryBrowser(
                 }
             }
 
-            WmpLibraryCategory.GENRES -> {
-                LazyColumn(
-                    contentPadding = PaddingValues(
-                        top = topChromePadding + 8.dp,
-                        bottom = bottomChromePadding + 14.dp,
-                        start = 8.dp,
-                        end = 8.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(filteredGenres, key = { it.name }) { genre ->
-                        WmpWin7ExplorerItemSurface(
-                            selected = false,
-                            onClick = { onOpenGenre(genre.name) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("wmp_genre_${genre.name}")
-                        ) {
-                            Row(
+                WmpLibraryCategory.GENRES -> {
+                    LazyColumn(
+                        state = genresListState,
+                        contentPadding = PaddingValues(
+                            top = topChromePadding + 8.dp,
+                            bottom = bottomChromePadding + 14.dp,
+                            start = 8.dp,
+                            end = 8.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filteredGenres, key = { it.name }) { genre ->
+                            WmpWin7ExplorerItemSurface(
+                                selected = false,
+                                onClick = { onOpenGenre(genre.name) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 50.dp)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .testTag("wmp_genre_${genre.name}")
                             ) {
-                                Text(
-                                    text = genre.name,
-                                    fontFamily = OpenSansFamily,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Win7Tokens.TextBody,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "${genre.trackCount} songs",
-                                    fontFamily = SplineSansMonoFamily,
-                                    fontSize = 11.sp,
-                                    color = Win7Tokens.TextSecondary
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 50.dp)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = genre.name,
+                                        fontFamily = OpenSansFamily,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Win7Tokens.TextBody,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "${genre.trackCount} songs",
+                                        fontFamily = SplineSansMonoFamily,
+                                        fontSize = 11.sp,
+                                        color = Win7Tokens.TextSecondary
+                                    )
+                                }
                             }
                         }
                     }
@@ -486,6 +568,9 @@ internal fun WmpArtistDetailView(
     onOpenAlbum: (String) -> Unit,
     onPlayTracks: (List<TrackEntity>, Int, Boolean) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit = {},
+    onLongPressAlbum: (AlbumSummary) -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     if (artist == null) {
@@ -502,6 +587,7 @@ internal fun WmpArtistDetailView(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(Win7ClientCanvasBrush),
@@ -608,6 +694,7 @@ internal fun WmpArtistDetailView(
                 imageLoader = imageLoader,
                 showArt = true,
                 onClick = { onPlayTracks(artist.tracks, idx, false) },
+                onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
                 onToggleFavorite = { onToggleFavorite(track) },
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
@@ -626,6 +713,9 @@ internal fun WmpAlbumDetailView(
     onOpenArtist: (String) -> Unit,
     onPlayTracks: (List<TrackEntity>, Int, Boolean) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit = {},
+    onLongPressAlbum: (AlbumSummary) -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     if (album == null) {
@@ -642,6 +732,7 @@ internal fun WmpAlbumDetailView(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(Win7ClientCanvasBrush),
@@ -703,6 +794,7 @@ internal fun WmpAlbumDetailView(
                         )
                         val meta = buildString {
                             album.year?.let { append("$it • ") }
+                            if (album.discCount > 1) append("${album.discCount} discs • ")
                             append("${album.trackCount} songs")
                         }
                         Text(
@@ -734,17 +826,57 @@ internal fun WmpAlbumDetailView(
             Spacer(Modifier.height(6.dp))
         }
 
-        itemsIndexed(album.tracks, key = { _, t -> t.fileId }) { idx, track ->
-            WmpTrackRow(
-                track = track,
-                indexLabel = "${track.trackNumber ?: (idx + 1)}",
-                isPlaying = track.fileId == currentPlayingTrackId,
-                imageLoader = imageLoader,
-                showArt = false,
-                onClick = { onPlayTracks(album.tracks, idx, false) },
-                onToggleFavorite = { onToggleFavorite(track) },
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
+        val discGroups = album.tracks
+            .withIndex()
+            .groupBy { it.value.discNumber?.takeIf { d -> d > 0 } ?: 1 }
+
+        discGroups.entries.forEachIndexed { discIdx, (discNum, discTracks) ->
+            if (album.showsDiscHeaders) {
+                item(key = "wmp_disc_header_$discNum") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = if (discIdx == 0) 2.dp else 12.dp,
+                                bottom = 4.dp
+                            )
+                            .testTag("wmp_album_disc_header_$discNum"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Disc $discNum",
+                            fontFamily = OpenSansFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Win7Tokens.ControlPanelHeading
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            thickness = 1.dp,
+                            color = Win7Tokens.DividerLight
+                        )
+                    }
+                }
+            }
+
+            items(discTracks, key = { it.value.fileId }) { indexed ->
+                val idx = indexed.index
+                val track = indexed.value
+                WmpTrackRow(
+                    track = track,
+                    indexLabel = "${track.trackNumber ?: (idx + 1)}",
+                    isPlaying = track.fileId == currentPlayingTrackId,
+                    imageLoader = imageLoader,
+                    showArt = false,
+                    onClick = { onPlayTracks(album.tracks, idx, false) },
+                    onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                    onToggleFavorite = { onToggleFavorite(track) },
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
         }
     }
 }
@@ -759,6 +891,8 @@ internal fun WmpGenreDetailView(
     bottomChromePadding: Dp,
     onPlayTracks: (List<TrackEntity>, Int, Boolean) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     if (genre == null) {
@@ -775,6 +909,7 @@ internal fun WmpGenreDetailView(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(Win7ClientCanvasBrush),
@@ -833,6 +968,7 @@ internal fun WmpGenreDetailView(
                 imageLoader = imageLoader,
                 showArt = true,
                 onClick = { onPlayTracks(genre.tracks, idx, false) },
+                onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
                 onToggleFavorite = { onToggleFavorite(track) },
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
@@ -846,11 +982,13 @@ internal fun WmpGenreDetailView(
  * sky-glass beveled pill (`#EDF5FF -> #CDE2FC`, `#7DA2CE` outer + 1px inner white bevel)
  * when selected, hovered, or pressed!
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun WmpWin7ExplorerItemSurface(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -899,10 +1037,11 @@ internal fun WmpWin7ExplorerItemSurface(
                 }
             }
             .hoverable(interactionSource)
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick
+                onClick = onClick,
+                onLongClick = onLongClick
             )
     ) {
         content()
@@ -915,7 +1054,7 @@ internal fun WmpWin7ExplorerItemSurface(
  * crisp outer edge, subtle inner glass rim, and realistic drop shadow.
  */
 @Composable
-private fun WmpJewelCaseArtworkFrame(
+internal fun WmpJewelCaseArtworkFrame(
     artworkUrl: String?,
     contentDescription: String,
     fallbackLabel: String,
@@ -982,15 +1121,17 @@ private fun WmpJewelCaseArtworkFrame(
  * illuminating into Windows 7's translucent sky-glass selection highlight on hover/press.
  */
 @Composable
-private fun WmpJewelCaseAlbumCard(
+internal fun WmpJewelCaseAlbumCard(
     album: AlbumSummary,
     imageLoader: ImageLoader,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     WmpWin7ExplorerItemSurface(
         selected = false,
         onClick = onClick,
+        onLongClick = onLongClick,
         modifier = modifier.testTag("wmp_album_${album.key}")
     ) {
         Column(
@@ -1030,7 +1171,7 @@ private fun WmpJewelCaseAlbumCard(
 }
 
 @Composable
-private fun WmpTrackRow(
+internal fun WmpTrackRow(
     track: TrackEntity,
     indexLabel: String,
     isPlaying: Boolean,
@@ -1038,11 +1179,13 @@ private fun WmpTrackRow(
     showArt: Boolean,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     WmpWin7ExplorerItemSurface(
         selected = isPlaying,
         onClick = onClick,
+        onLongClick = onLongClick,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -1095,7 +1238,7 @@ private fun WmpTrackRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = track.artist,
+                    text = if (track.isDownloadedPlexTrack) "${track.artist} • Offline" else track.artist,
                     fontFamily = OpenSansFamily,
                     fontSize = 11.sp,
                     color = Win7Tokens.TextSecondary,

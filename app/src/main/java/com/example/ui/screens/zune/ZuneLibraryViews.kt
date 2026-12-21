@@ -3,9 +3,11 @@ package com.example.ui.screens.zune
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,8 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -45,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,7 +81,7 @@ import com.example.ui.theme.OpenSansFamily
 import com.example.ui.theme.SplineSansMonoFamily
 import kotlinx.coroutines.launch
 
-private val ZUNE_MUSIC_PIVOTS = listOf("artists", "albums", "songs", "genres")
+private val ZUNE_MUSIC_PIVOTS = listOf("artists", "albums", "songs", "genres", "favourites")
 private val ZUNE_JUMP_LETTERS = listOf("#") + ('a'..'z').map { it.toString() }
 
 private fun zuneGroupKey(label: String): String {
@@ -86,8 +91,8 @@ private fun zuneGroupKey(label: String): String {
 
 /**
  * Classic Zune HD Music Collection Pivot:
- * Oversized lowercase bleeding pivot headers ("artists  albums  songs  genres") with swipeable
- * HorizontalPager and Zune's iconic A-Z square letter jump-grid.
+ * Oversized lowercase bleeding pivot headers ("artists  albums  songs  genres  favourites")
+ * with swipeable HorizontalPager, hoisted scroll positions, and A-Z letter jump-grid.
  */
 @Composable
 internal fun ZuneMusicHubView(
@@ -96,6 +101,12 @@ internal fun ZuneMusicHubView(
     currentPlayingTrackId: String?,
     accentColor: Color,
     imageLoader: ImageLoader,
+    artistsListState: LazyListState,
+    albumsGridState: LazyGridState,
+    songsListState: LazyListState,
+    genresListState: LazyListState,
+    favoritesListState: LazyListState,
+    onPivotChanged: (Int) -> Unit,
     onBack: () -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenAlbum: (String) -> Unit,
@@ -104,6 +115,8 @@ internal fun ZuneMusicHubView(
     onOpenSettings: () -> Unit,
     onPlayTracks: (List<TrackEntity>, Int, Boolean) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit = {},
+    onLongPressAlbum: (AlbumSummary) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val pagerState = rememberPagerState(
@@ -112,6 +125,13 @@ internal fun ZuneMusicHubView(
     )
     val scope = rememberCoroutineScope()
     val headerScroll = rememberScrollState()
+
+    LaunchedEffect(pagerState.currentPage) {
+        onPivotChanged(pagerState.currentPage)
+        // Smoothly bring later pivot headers (genres / favourites) into view when selected
+        val approxTargetPx = (pagerState.currentPage * 170).coerceAtLeast(0)
+        headerScroll.animateScrollTo(approxTargetPx.coerceAtMost(headerScroll.maxValue))
+    }
 
     Column(
         modifier = modifier
@@ -156,13 +176,13 @@ internal fun ZuneMusicHubView(
             }
         }
 
-        // Signature Zune HD Oversized Lowercase Pivot Header Bar
+        // Signature Zune HD Oversized Lowercase Pivot Header Bar (includes genres & favourites)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(headerScroll)
-                .padding(start = 20.dp, end = 48.dp, bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                .padding(start = 20.dp, end = 36.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.Bottom
         ) {
             ZUNE_MUSIC_PIVOTS.forEachIndexed { idx, label ->
@@ -170,9 +190,9 @@ internal fun ZuneMusicHubView(
                 Text(
                     text = label,
                     fontFamily = OpenSansFamily,
-                    fontSize = 44.sp,
+                    fontSize = 38.sp,
                     fontWeight = FontWeight.Light,
-                    letterSpacing = (-1.4).sp,
+                    letterSpacing = (-1.2).sp,
                     color = if (isSelected) ZuneColors.TextPrimary else ZuneColors.PivotInactive,
                     modifier = Modifier
                         .clickable { scope.launch { pagerState.animateScrollToPage(idx) } }
@@ -221,24 +241,39 @@ internal fun ZuneMusicHubView(
             when (page) {
                 0 -> ZuneArtistsPivot(
                     artists = libraryState.artists,
+                    listState = artistsListState,
                     accentColor = accentColor,
                     onOpenArtist = onOpenArtist
                 )
                 1 -> ZuneAlbumsPivot(
                     albums = libraryState.albums,
+                    gridState = albumsGridState,
                     imageLoader = imageLoader,
-                    onOpenAlbum = onOpenAlbum
+                    onOpenAlbum = onOpenAlbum,
+                    onLongPressAlbum = onLongPressAlbum
                 )
                 2 -> ZuneSongsPivot(
                     tracks = libraryState.tracks,
+                    listState = songsListState,
                     currentPlayingTrackId = currentPlayingTrackId,
                     accentColor = accentColor,
                     onPlayTracks = onPlayTracks,
-                    onToggleFavorite = onToggleFavorite
+                    onToggleFavorite = onToggleFavorite,
+                    onLongPressTrack = onLongPressTrack
                 )
                 3 -> ZuneGenresPivot(
                     genres = libraryState.genres,
+                    listState = genresListState,
                     onOpenGenre = onOpenGenre
+                )
+                4 -> ZuneFavoritesPivot(
+                    tracks = libraryState.tracks,
+                    listState = favoritesListState,
+                    currentPlayingTrackId = currentPlayingTrackId,
+                    accentColor = accentColor,
+                    onPlayTracks = onPlayTracks,
+                    onToggleFavorite = onToggleFavorite,
+                    onLongPressTrack = onLongPressTrack
                 )
             }
         }
@@ -248,6 +283,7 @@ internal fun ZuneMusicHubView(
 @Composable
 private fun ZuneArtistsPivot(
     artists: List<ArtistSummary>,
+    listState: LazyListState,
     accentColor: Color,
     onOpenArtist: (String) -> Unit
 ) {
@@ -271,7 +307,6 @@ private fun ZuneArtistsPivot(
         }
     }
 
-    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var showJumpGrid by remember { mutableStateOf(false) }
 
@@ -397,11 +432,14 @@ private fun ZuneArtistsPivot(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ZuneAlbumsPivot(
     albums: List<AlbumSummary>,
+    gridState: LazyGridState,
     imageLoader: ImageLoader,
-    onOpenAlbum: (String) -> Unit
+    onOpenAlbum: (String) -> Unit,
+    onLongPressAlbum: (AlbumSummary) -> Unit
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val columns = when {
@@ -410,6 +448,7 @@ private fun ZuneAlbumsPivot(
             else -> 2
         }
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(columns),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -420,7 +459,14 @@ private fun ZuneAlbumsPivot(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenAlbum(album.key) }
+                        .combinedClickable(
+                            onClick = { onOpenAlbum(album.key) },
+                            onLongClick = {
+                                if (album.tracks.any { it.isPlexTrack }) {
+                                    onLongPressAlbum(album)
+                                }
+                            }
+                        )
                         .testTag("zune_album_tile_${album.key}")
                 ) {
                     CadenceArtwork(
@@ -460,12 +506,15 @@ private fun ZuneAlbumsPivot(
 @Composable
 private fun ZuneSongsPivot(
     tracks: List<TrackEntity>,
+    listState: LazyListState,
     currentPlayingTrackId: String?,
     accentColor: Color,
     onPlayTracks: (List<TrackEntity>, Int, Boolean) -> Unit,
-    onToggleFavorite: (TrackEntity) -> Unit
+    onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit
 ) {
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -503,6 +552,7 @@ private fun ZuneSongsPivot(
                 isPlaying = isPlaying,
                 accentColor = accentColor,
                 onClick = { onPlayTracks(tracks, idx, false) },
+                onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
                 onToggleFavorite = { onToggleFavorite(track) }
             )
         }
@@ -512,9 +562,11 @@ private fun ZuneSongsPivot(
 @Composable
 private fun ZuneGenresPivot(
     genres: List<GenreSummary>,
+    listState: LazyListState,
     onOpenGenre: (String) -> Unit
 ) {
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 24.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -548,14 +600,70 @@ private fun ZuneGenresPivot(
     }
 }
 
+@Composable
+private fun ZuneFavoritesPivot(
+    tracks: List<TrackEntity>,
+    listState: LazyListState,
+    currentPlayingTrackId: String?,
+    accentColor: Color,
+    onPlayTracks: (List<TrackEntity>, Int, Boolean) -> Unit,
+    onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit
+) {
+    val favorites = remember(tracks) { tracks.filter { it.isFavorite } }
+    if (favorites.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "no favourite songs yet",
+                    fontFamily = OpenSansFamily,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Light,
+                    color = ZuneColors.TextPrimary
+                )
+                Text(
+                    text = "tap the heart icon on any song to pin it here.",
+                    fontFamily = OpenSansFamily,
+                    fontSize = 14.sp,
+                    color = ZuneColors.TextSecondary
+                )
+            }
+        }
+        return
+    }
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        itemsIndexed(favorites, key = { _, track -> track.fileId }) { idx, track ->
+            ZuneTrackRow(
+                track = track,
+                isPlaying = track.fileId == currentPlayingTrackId,
+                accentColor = accentColor,
+                onClick = { onPlayTracks(favorites, idx, false) },
+                onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                onToggleFavorite = { onToggleFavorite(track) }
+            )
+        }
+    }
+}
+
 /**
  * Zune HD Artist Panorama Detail View:
  * Full-bleed darkened artist album art header fading into pure OLED black,
  * oversized lowercase artist title, horizontal album squares, and full tracklist.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ZuneArtistDetailView(
     artist: ArtistSummary?,
+    listState: LazyListState = rememberLazyListState(),
     currentPlayingTrackId: String?,
     accentColor: Color,
     imageLoader: ImageLoader,
@@ -563,6 +671,8 @@ internal fun ZuneArtistDetailView(
     onOpenAlbum: (String) -> Unit,
     onPlayTracks: (List<TrackEntity>, Int, Boolean) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit = {},
+    onLongPressAlbum: (AlbumSummary) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (artist == null) {
@@ -613,6 +723,7 @@ internal fun ZuneArtistDetailView(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
@@ -682,7 +793,14 @@ internal fun ZuneArtistDetailView(
                                 Column(
                                     modifier = Modifier
                                         .width(142.dp)
-                                        .clickable { onOpenAlbum(album.key) }
+                                        .combinedClickable(
+                                            onClick = { onOpenAlbum(album.key) },
+                                            onLongClick = {
+                                                if (album.tracks.any { it.isPlexTrack }) {
+                                                    onLongPressAlbum(album)
+                                                }
+                                            }
+                                        )
                                 ) {
                                     CadenceArtwork(
                                         artworkUrl = album.artworkUrl,
@@ -731,6 +849,7 @@ internal fun ZuneArtistDetailView(
                         isPlaying = track.fileId == currentPlayingTrackId,
                         accentColor = accentColor,
                         onClick = { onPlayTracks(artist.tracks, idx, false) },
+                        onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
                         onToggleFavorite = { onToggleFavorite(track) }
                     )
                 }
@@ -742,9 +861,11 @@ internal fun ZuneArtistDetailView(
 /**
  * Zune HD Album Detail View.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ZuneAlbumDetailView(
     album: AlbumSummary?,
+    listState: LazyListState = rememberLazyListState(),
     currentPlayingTrackId: String?,
     accentColor: Color,
     imageLoader: ImageLoader,
@@ -752,6 +873,8 @@ internal fun ZuneAlbumDetailView(
     onOpenArtist: (String) -> Unit,
     onPlayTracks: (List<TrackEntity>, Int, Boolean) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit = {},
+    onLongPressAlbum: (AlbumSummary) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (album == null) {
@@ -767,6 +890,7 @@ internal fun ZuneAlbumDetailView(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(ZuneColors.Background)
@@ -803,7 +927,16 @@ internal fun ZuneAlbumDetailView(
                     artworkUrl = album.artworkUrl,
                     contentDescription = album.name,
                     imageLoader = imageLoader,
-                    modifier = Modifier.size(124.dp),
+                    modifier = Modifier
+                        .size(124.dp)
+                        .combinedClickable(
+                            onClick = { onPlayTracks(album.tracks, 0, false) },
+                            onLongClick = {
+                                if (album.tracks.any { it.isPlexTrack }) {
+                                    onLongPressAlbum(album)
+                                }
+                            }
+                        ),
                     shape = RectangleShape,
                     fallbackLabel = album.name
                 )
@@ -835,6 +968,7 @@ internal fun ZuneAlbumDetailView(
                     )
                     val meta = buildString {
                         album.year?.let { append("$it • ") }
+                        if (album.discCount > 1) append("${album.discCount} discs • ")
                         append("${album.trackCount} songs")
                     }
                     Text(
@@ -865,16 +999,58 @@ internal fun ZuneAlbumDetailView(
             }
         }
 
-        itemsIndexed(album.tracks, key = { _, t -> t.fileId }) { idx, track ->
-            Box(modifier = Modifier.padding(start = 20.dp, end = 12.dp)) {
-                ZuneTrackRow(
-                    track = track,
-                    trackNumber = track.trackNumber ?: (idx + 1),
-                    isPlaying = track.fileId == currentPlayingTrackId,
-                    accentColor = accentColor,
-                    onClick = { onPlayTracks(album.tracks, idx, false) },
-                    onToggleFavorite = { onToggleFavorite(track) }
-                )
+        val discGroups = album.tracks
+            .withIndex()
+            .groupBy { it.value.discNumber?.takeIf { d -> d > 0 } ?: 1 }
+
+        discGroups.entries.forEachIndexed { discIdx, (discNum, discTracks) ->
+            if (album.showsDiscHeaders) {
+                item(key = "zune_disc_header_$discNum") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 20.dp,
+                                end = 20.dp,
+                                top = if (discIdx == 0) 6.dp else 18.dp,
+                                bottom = 4.dp
+                            )
+                            .testTag("zune_album_disc_header_$discNum"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "DISC $discNum",
+                            fontFamily = OpenSansFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.6.sp,
+                            color = accentColor
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(1.dp)
+                                .background(Color.White.copy(alpha = 0.14f))
+                        )
+                    }
+                }
+            }
+
+            items(discTracks, key = { it.value.fileId }) { indexed ->
+                val idx = indexed.index
+                val track = indexed.value
+                Box(modifier = Modifier.padding(start = 20.dp, end = 12.dp)) {
+                    ZuneTrackRow(
+                        track = track,
+                        trackNumber = track.trackNumber ?: (idx + 1),
+                        isPlaying = track.fileId == currentPlayingTrackId,
+                        accentColor = accentColor,
+                        onClick = { onPlayTracks(album.tracks, idx, false) },
+                        onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                        onToggleFavorite = { onToggleFavorite(track) }
+                    )
+                }
             }
         }
     }
@@ -886,11 +1062,13 @@ internal fun ZuneAlbumDetailView(
 @Composable
 internal fun ZuneGenreDetailView(
     genre: GenreSummary?,
+    listState: LazyListState = rememberLazyListState(),
     currentPlayingTrackId: String?,
     accentColor: Color,
     onBack: () -> Unit,
     onPlayTracks: (List<TrackEntity>, Int, Boolean) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
+    onLongPressTrack: (TrackEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (genre == null) {
@@ -906,6 +1084,7 @@ internal fun ZuneGenreDetailView(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(ZuneColors.Background)
@@ -966,6 +1145,7 @@ internal fun ZuneGenreDetailView(
                     isPlaying = track.fileId == currentPlayingTrackId,
                     accentColor = accentColor,
                     onClick = { onPlayTracks(genre.tracks, idx, false) },
+                    onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
                     onToggleFavorite = { onToggleFavorite(track) }
                 )
             }
@@ -973,6 +1153,7 @@ internal fun ZuneGenreDetailView(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ZuneTrackRow(
     track: TrackEntity,
@@ -980,13 +1161,17 @@ internal fun ZuneTrackRow(
     accentColor: Color,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     trackNumber: Int? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1019,8 +1204,14 @@ internal fun ZuneTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            val metaText = buildString {
+                append(track.artist.lowercase())
+                append(" • ")
+                append(formatDuration(track.durationMs))
+                if (track.isDownloadedPlexTrack) append(" • offline")
+            }
             Text(
-                text = "${track.artist.lowercase()} • ${formatDuration(track.durationMs)}",
+                text = metaText,
                 fontFamily = OpenSansFamily,
                 fontSize = 12.sp,
                 color = ZuneColors.TextSecondary,

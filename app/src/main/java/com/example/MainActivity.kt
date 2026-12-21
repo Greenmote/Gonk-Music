@@ -12,7 +12,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        intent?.data?.let { SpotifyOAuthCallbackBus.emit(it) }
+        intent?.data?.let { uri ->
+            SpotifyOAuthCallbackBus.emit(uri)
+        }
         setContent {
             CadenceApp()
         }
@@ -21,6 +23,8 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.data?.let { SpotifyOAuthCallbackBus.emit(it) }
+        intent.data?.let { uri ->
+            SpotifyOAuthCallbackBus.emit(uri)
+        }
     }
 }
