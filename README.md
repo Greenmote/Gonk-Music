@@ -35,6 +35,22 @@ Switch between four distinct player experiences on the fly in **Settings → Int
 - **Real-time Audio Visualizers** (`AudioVisualizerEngine` & `SystemAudioVisualizerCapture`).
 - **Performance-tuned scrolling** — row-level `LazyColumn` virtualization with `contentType` recycling, hoisted contexts, right-sized `RGB_565` Coil bitmap decoding, and cached GPU draw brushes.
 
+## Screenshots
+<img width="1000" height="2225" alt="ea04da21-1594-437c-9add-7182246bdfb5" src="https://github.com/user-attachments/assets/1ae59a27-4fa4-4eb7-b4ff-912e8d464f3d" />
+<img width="1000" height="2225" alt="da0717cd-b605-4189-b8f3-c336b1c687a7" src="https://github.com/user-attachments/assets/3e38e3ef-b151-4d75-9e2d-e7435e7b4421" />
+<img width="1000" height="2225" alt="af54d3db-f66f-4e3b-8568-b2699d391c9d" src="https://github.com/user-attachments/assets/b184f2dc-a3af-43b4-83b0-0d3b39fb610f" />
+<img width="1000" height="2225" alt="aae55590-90dc-4e86-9302-9be01844a710" src="https://github.com/user-attachments/assets/544eaff0-d936-40e2-b437-70117f023cb0" />
+<img width="1000" height="2225" alt="a6302b6a-689c-4fc1-a73b-c24792b5242c" src="https://github.com/user-attachments/assets/30dcf6ea-320f-4860-98ed-d82cb313ad42" />
+<img width="1000" height="2225" alt="a81d8f1b-e6cd-4b3e-8cda-6e48a49bb8b7" src="https://github.com/user-attachments/assets/d48dabcf-d6eb-4257-9efe-ae31a8805149" />
+<img width="1000" height="2225" alt="a32d22f6-acf8-470c-87a1-2e845d734d23" src="https://github.com/user-attachments/assets/8a9a2d9e-31a6-4f93-ba03-20be7e5e2290" />
+<img width="1000" height="2225" alt="40267812-2dbd-4718-a49e-fd4c5a976a9f" src="https://github.com/user-attachments/assets/15fdea70-3663-4d6b-a092-6803f43a86d1" />
+<img width="1000" height="2225" alt="86160c31-03bb-4ea7-bcb7-75ccc8feefd6" src="https://github.com/user-attachments/assets/e5e70af2-f6b7-48b9-ac58-34351c3c61c6" />
+<img width="1000" height="2225" alt="942ba206-79d9-4c05-8874-7a3f4bb23cc4" src="https://github.com/user-attachments/assets/ee2c8ea9-0d63-442f-97bf-7f69511619b1" />
+<img width="1000" height="2225" alt="90fe0108-0270-4615-8467-503dedba98de" src="https://github.com/user-attachments/assets/4211bc46-ec2f-4eef-95bf-defbec62f2de" />
+<img width="1000" height="2225" alt="46b875d0-64a6-422a-8748-ab72d214704b" src="https://github.com/user-attachments/assets/caf92c4b-a540-49be-a0fd-4613ad378a68" />
+<img width="1000" height="2225" alt="6e4cacf4-6177-4028-bdd4-a654f87c4b3e" src="https://github.com/user-attachments/assets/8774db06-34c3-41bc-a8ed-022f488dc4eb" />
+<img width="1000" height="2225" alt="5a8f3b32-fffe-4313-a88c-a7f0606cac60" src="https://github.com/user-attachments/assets/4e43618f-493b-4123-811b-56f30901136c" />
+
 ---
 
 ## Project Structure
