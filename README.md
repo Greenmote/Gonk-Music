@@ -1,14 +1,6 @@
 # Gonk Music
 
-[![Latest Release](https://img.shields.io/github/v/release/Greenmote/Gonk-Music?label=Download%20APK&style=for-the-badge)](https://github.com/Greenmote/Gonk-Music/releases/latest)
-
 A multi-source Android music player built with **Jetpack Compose**, **Media3**, and **Material 3**, featuring four switchable classic and modern player interfaces alongside support for local files, YouTube Music, Spotify, Plex, and Subsonic/Navidrome.
-
----
-
-## Download
-
-Grab the latest Android APK directly from the **[GitHub Releases](https://github.com/Greenmote/Gonk-Music/releases/latest)** page and install it on your device (Android 7.0+ / API 24+).
 
 ---
 
