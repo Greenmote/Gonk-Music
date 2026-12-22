@@ -64,6 +64,11 @@ import com.example.spotify.SpotifyUiState
 import com.example.ui.CadenceLibraryState
 import com.example.ui.components.CadenceArtwork
 import com.example.ui.theme.OpenSansFamily
+import com.example.ytmusic.YtMusicDiscoveryActions
+import com.example.ytmusic.YtMusicSearchFilter
+import com.example.ytmusic.YtMusicSearchResults
+import com.example.ytmusic.YtMusicShelfItem
+import com.example.ytmusic.YtMusicUiState
 
 private enum class ZuneSearchFilter(val label: String) {
     ALL("all"),
@@ -76,7 +81,7 @@ private enum class ZuneSearchFilter(val label: String) {
 /**
  * Zune HD Metro Search screen:
  * Pure OLED black canvas, oversized lowercase display title, razor-sharp 0.dp search box,
- * and live categorized results across artists, albums, songs, genres, and Spotify.
+ * and live categorized results across artists, albums, songs, genres, Spotify, and YouTube Music.
  */
 @Composable
 internal fun ZuneSearchView(
@@ -84,6 +89,9 @@ internal fun ZuneSearchView(
     spotifyState: SpotifyUiState = SpotifyUiState(),
     isSpotifyActive: Boolean = false,
     spotifyActions: SpotifyDiscoveryActions = SpotifyDiscoveryActions(),
+    ytMusicState: YtMusicUiState = YtMusicUiState(),
+    isYtMusicActive: Boolean = false,
+    ytMusicActions: YtMusicDiscoveryActions = YtMusicDiscoveryActions(),
     currentPlayingTrackId: String?,
     accentColor: Color,
     imageLoader: ImageLoader,
@@ -148,8 +156,14 @@ internal fun ZuneSearchView(
     }
     val spotifyMatchesCount = spotifyResults.artists.size + spotifyResults.albums.size +
         spotifyResults.tracks.size + spotifyResults.playlists.size
+    val ytMusicResults = if (isYtMusicActive && normalizedQuery.length >= 2) {
+        ytMusicState.searchResults
+    } else {
+        YtMusicSearchResults()
+    }
+    val ytMusicMatchesCount = ytMusicResults.items.size
     val totalMatches = matchedArtists.size + matchedAlbums.size + matchedSongs.size +
-        matchedGenres.size + spotifyMatchesCount
+        matchedGenres.size + spotifyMatchesCount + ytMusicMatchesCount
 
     Column(
         modifier = modifier
@@ -218,6 +232,7 @@ internal fun ZuneSearchView(
                     query = it
                     if (it.isBlank()) activeFilter = ZuneSearchFilter.ALL
                     if (isSpotifyActive) spotifyActions.onSearchCatalog(it)
+                    if (isYtMusicActive) ytMusicActions.onSearchQueryChange(it)
                 },
                 singleLine = true,
                 textStyle = TextStyle(
@@ -229,16 +244,19 @@ internal fun ZuneSearchView(
                 cursorBrush = SolidColor(accentColor),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(
-                    onSearch = { keyboardController?.hide() }
+                    onSearch = {
+                        keyboardController?.hide()
+                        if (isYtMusicActive) ytMusicActions.onSubmitSearch(query)
+                    }
                 ),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) {
                             Text(
-                                text = if (isSpotifyActive) {
-                                    "library & spotify catalog"
-                                } else {
-                                    "artists, albums, songs, genres"
+                                text = when {
+                                    isSpotifyActive -> "library & spotify catalog"
+                                    isYtMusicActive -> "library & youtube music"
+                                    else -> "artists, albums, songs, genres"
                                 },
                                 fontFamily = OpenSansFamily,
                                 fontSize = 15.sp,
@@ -262,6 +280,7 @@ internal fun ZuneSearchView(
                         query = ""
                         activeFilter = ZuneSearchFilter.ALL
                         if (isSpotifyActive) spotifyActions.onSearchCatalog("")
+                        if (isYtMusicActive) ytMusicActions.onSearchQueryChange("")
                     },
                     modifier = Modifier.testTag("zune_search_clear")
                 ) {
@@ -271,6 +290,38 @@ internal fun ZuneSearchView(
                         tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
+                }
+            }
+        }
+
+        // YouTube Music filter strip (includes Podcasts & Episodes)
+        if (isYtMusicActive && normalizedQuery.length >= 2) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                YtMusicSearchFilter.entries.forEach { filter ->
+                    val selected = ytMusicState.searchFilter == filter
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clickable { ytMusicActions.onSelectSearchFilter(filter) }
+                            .testTag("zune_ytm_search_filter_${filter.label}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = filter.label.uppercase(),
+                            fontFamily = OpenSansFamily,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp,
+                            color = if (selected) accentColor else ZuneColors.TextSecondary
+                        )
+                    }
                 }
             }
         }
@@ -320,7 +371,17 @@ internal fun ZuneSearchView(
 
         // Results / Empty states
         when {
-            !isSpotifyActive && libraryState.tracks.isEmpty() -> {
+            isYtMusicActive && normalizedQuery.length >= 2 -> {
+                ZuneYtMusicSearchPane(
+                    state = ytMusicState,
+                    accentColor = accentColor,
+                    imageLoader = imageLoader,
+                    actions = ytMusicActions,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            !isSpotifyActive && !isYtMusicActive && libraryState.tracks.isEmpty() -> {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -551,6 +612,101 @@ internal fun ZuneSearchView(
                                     spotifyActions.onOpenPlaylist(pl)
                                 }
                             )
+                        }
+                    }
+
+                    if (isYtMusicActive && ytMusicResults.isLoading) {
+                        item(key = "zune_ytm_searching") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            ) {
+                                CircularProgressIndicator(color = accentColor, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = "searching youtube music…",
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 13.sp,
+                                    color = ZuneColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    if (isYtMusicActive && ytMusicResults.items.isNotEmpty()) {
+                        val ytmHeader = when (ytMusicState.searchFilter) {
+                            YtMusicSearchFilter.ALL -> "YOUTUBE MUSIC"
+                            else -> "YOUTUBE MUSIC ${ytMusicState.searchFilter.label.uppercase()}"
+                        }
+                        item(key = "zune_ytm_results_h") {
+                            ZuneSectionEyebrow(
+                                text = ytmHeader,
+                                color = accentColor,
+                                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                            )
+                        }
+                        items(ytMusicResults.items, key = { "zytm_${it.id}" }) { item ->
+                            when (item) {
+                                is YtMusicShelfItem.Track -> ZuneSearchAlbumRow(
+                                    albumName = item.title,
+                                    artistName = item.subtitle,
+                                    artworkUrl = item.thumbnailUrl,
+                                    imageLoader = imageLoader,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        ytMusicActions.onPlayTrack(item.track, null)
+                                    }
+                                )
+                                is YtMusicShelfItem.Album -> ZuneSearchAlbumRow(
+                                    albumName = item.title,
+                                    artistName = item.subtitle,
+                                    artworkUrl = item.thumbnailUrl,
+                                    imageLoader = imageLoader,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        ytMusicActions.onOpenAlbum(item.album.browseId)
+                                    }
+                                )
+                                is YtMusicShelfItem.Artist -> Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .clickable {
+                                            keyboardController?.hide()
+                                            ytMusicActions.onOpenArtist(item.artist.browseId)
+                                        }
+                                        .padding(vertical = 6.dp),
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        fontFamily = OpenSansFamily,
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Light,
+                                        color = ZuneColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (item.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = item.subtitle.lowercase(),
+                                            fontFamily = OpenSansFamily,
+                                            fontSize = 12.sp,
+                                            color = ZuneColors.TextSecondary
+                                        )
+                                    }
+                                }
+                                is YtMusicShelfItem.Playlist -> ZuneSearchAlbumRow(
+                                    albumName = item.title,
+                                    artistName = item.subtitle,
+                                    artworkUrl = item.thumbnailUrl,
+                                    imageLoader = imageLoader,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        ytMusicActions.onOpenPlaylist(item.playlist.playlistId)
+                                    }
+                                )
+                            }
                         }
                     }
 

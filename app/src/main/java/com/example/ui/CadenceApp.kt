@@ -65,8 +65,16 @@ import com.example.ui.screens.spotify.SpotifyPlaylistDetailScreen
 import com.example.ui.screens.spotify.SpotifySetupScreen
 import com.example.ui.screens.subsonic.SubsonicLoginScreen
 import com.example.ui.screens.wmp.WmpModeScreen
+import com.example.ui.screens.ytmusic.YtMusicAlbumDetailScreen
+import com.example.ui.screens.ytmusic.YtMusicAlbumDownloadDialog
+import com.example.ui.screens.ytmusic.YtMusicArtistDetailScreen
+import com.example.ui.screens.ytmusic.YtMusicPlaylistDetailScreen
+import com.example.ui.screens.ytmusic.YtMusicSetupScreen
+import com.example.ui.screens.ytmusic.YtMusicTrackDownloadDialog
 import com.example.ui.screens.zune.ZuneModeScreen
 import com.example.ui.theme.CadenceTheme
+import com.example.ytmusic.YtMusicDiscoveryActions
+import com.example.ytmusic.YtMusicWebPlayerHost
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -93,6 +101,15 @@ object SpotifyAlbumRoute
 @Serializable
 object SpotifyPlaylistRoute
 
+@Serializable
+object YtMusicArtistRoute
+
+@Serializable
+object YtMusicAlbumRoute
+
+@Serializable
+object YtMusicPlaylistRoute
+
 @Composable
 fun CadenceApp(
     viewModel: CadenceViewModel = viewModel()
@@ -101,6 +118,7 @@ fun CadenceApp(
     val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
     val spotifyState by viewModel.spotifyState.collectAsStateWithLifecycle()
+    val ytMusicState by viewModel.ytMusicState.collectAsStateWithLifecycle()
     val plexState by viewModel.plexState.collectAsStateWithLifecycle()
     val subsonicState by viewModel.subsonicState.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
@@ -201,11 +219,14 @@ fun CadenceApp(
 
     var longPressedPlexTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var longPressedPlexAlbum by remember { mutableStateOf<AlbumSummary?>(null) }
+    var longPressedYtMusicTrack by remember { mutableStateOf<TrackEntity?>(null) }
+    var longPressedYtMusicAlbum by remember { mutableStateOf<AlbumSummary?>(null) }
 
     val handleLongPressTrack: (TrackEntity) -> Unit = remember {
         { track ->
-            if (track.isPlexTrack) {
-                longPressedPlexTrack = track
+            when {
+                track.isPlexTrack -> longPressedPlexTrack = track
+                track.isYtMusicTrack -> longPressedYtMusicTrack = track
             }
         }
     }
@@ -214,8 +235,9 @@ fun CadenceApp(
 
     val handleLongPressAlbum: (AlbumSummary) -> Unit = remember {
         { album ->
-            if (album.tracks.any { it.isPlexTrack }) {
-                longPressedPlexAlbum = album
+            when {
+                album.tracks.any { it.isPlexTrack } -> longPressedPlexAlbum = album
+                album.tracks.any { it.isYtMusicTrack } -> longPressedYtMusicAlbum = album
             }
         }
     }
@@ -289,6 +311,69 @@ fun CadenceApp(
         )
     }
 
+    val isYtMusicActive = libraryState.settings.ytMusicEnabled &&
+        !libraryState.settings.spotifyEnabled
+
+    val openYtMusicSetup: () -> Unit = remember(viewModel) {
+        { viewModel.ytMusicController.setSetupScreenVisible(true) }
+    }
+
+    val baseYtMusicActions = remember(viewModel, openYtMusicSetup) {
+        YtMusicDiscoveryActions(
+            onRefreshHome = { viewModel.ytMusicController.loadHome(force = true) },
+            onLoadMoreHome = { viewModel.ytMusicController.loadMoreHome() },
+            onSearchQueryChange = { viewModel.ytMusicController.updateSearchQuery(it) },
+            onSelectSearchFilter = { viewModel.ytMusicController.selectSearchFilter(it) },
+            onSubmitSearch = { viewModel.ytMusicController.submitSearch(it) },
+            onOpenArtist = { viewModel.ytMusicController.openArtist(it) },
+            onOpenAlbum = { viewModel.ytMusicController.openAlbum(it) },
+            onOpenPlaylist = { viewModel.ytMusicController.openPlaylist(it) },
+            onLoadMorePlaylist = { viewModel.ytMusicController.loadMorePlaylist() },
+            onSelectLibraryTab = { viewModel.ytMusicController.selectLibraryTab(it) },
+            onRefreshLibrary = { viewModel.ytMusicController.loadLibrary(force = true) },
+            onRefreshPodcasts = { viewModel.ytMusicController.loadPodcasts(force = true) },
+            onPlayTrack = { track, playlistId ->
+                if (!requestedNotificationPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    requestedNotificationPerm = true
+                    notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                viewModel.ytMusicController.playTrack(track, playlistId)
+            },
+            onPlayTracks = { tracks, startIdx, shuffle ->
+                if (!requestedNotificationPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    requestedNotificationPerm = true
+                    notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                viewModel.ytMusicController.playTracks(tracks, startIdx, shuffle)
+            },
+            onToggleSaveAlbum = { album -> viewModel.ytMusicController.toggleSaveAlbum(album) },
+            onLongPressTrack = { track ->
+                longPressedYtMusicTrack = track.toTrackEntity()
+            },
+            onLongPressAlbum = { album ->
+                viewModel.ytMusicController.downloadAlbumByBrowseId(album.browseId, album.title)
+            },
+            onOpenSetup = openYtMusicSetup
+        )
+    }
+
+    val modernYtMusicActions = remember(baseYtMusicActions, navController) {
+        baseYtMusicActions.copy(
+            onOpenArtist = { browseId ->
+                baseYtMusicActions.onOpenArtist(browseId)
+                navController.navigate(YtMusicArtistRoute) { launchSingleTop = true }
+            },
+            onOpenAlbum = { browseId ->
+                baseYtMusicActions.onOpenAlbum(browseId)
+                navController.navigate(YtMusicAlbumRoute) { launchSingleTop = true }
+            },
+            onOpenPlaylist = { playlistId ->
+                baseYtMusicActions.onOpenPlaylist(playlistId)
+                navController.navigate(YtMusicPlaylistRoute) { launchSingleTop = true }
+            }
+        )
+    }
+
     val startDestination: Any = remember {
         if (libraryState.settings.hasCompletedOnboarding || libraryState.tracks.isNotEmpty() || libraryState.hasLocalAudioPermission) {
             LibraryRoute
@@ -302,14 +387,20 @@ fun CadenceApp(
         dynamicColor = libraryState.settings.dynamicColorEnabled
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Headless in-app Spotify Web Playback SDK host (mounted only when online, connected & enabled)
+            // Headless in-app Spotify Web Playback SDK host (kept mounted across brief network handoffs)
             SpotifyWebPlaybackHost(
-                isAuthenticated = !libraryState.isOffline &&
-                    spotifyState.session.isAuthenticated &&
+                isAuthenticated = spotifyState.session.isAuthenticated &&
                     libraryState.settings.spotifyEnabled,
                 controller = viewModel.spotifyController.sdkController,
                 onProvideToken = { cb -> viewModel.spotifyController.provideAccessTokenForSdk(cb) },
                 onSdkEvent = { evt -> viewModel.spotifyController.onSdkEvent(evt) }
+            )
+
+            // Hidden YouTube IFrame Player (kept mounted across Wi-Fi <-> cellular handoffs so playback doesn't stop)
+            YtMusicWebPlayerHost(
+                enabled = libraryState.settings.ytMusicEnabled,
+                controller = viewModel.ytMusicController.webPlayerController,
+                onEvent = { evt -> viewModel.ytMusicController.onWebPlayerEvent(evt) }
             )
 
             when (interfaceMode) {
@@ -331,6 +422,8 @@ fun CadenceApp(
                             spotifyConnected = spotifyState.session.isAuthenticated,
                             spotifyState = spotifyState,
                             spotifyActions = baseSpotifyActions,
+                            ytMusicState = ytMusicState,
+                            ytMusicActions = baseYtMusicActions,
                             plexState = plexState,
                             plexConnected = plexState.session.isConnected,
                             plexServerName = plexState.session.serverName,
@@ -339,6 +432,9 @@ fun CadenceApp(
                             onRetryLyrics = viewModel::retryLoadLyrics,
                             onToggleLocalMusic = viewModel::setLocalMusicEnabled,
                             onToggleSpotify = viewModel::setSpotifyEnabled,
+                            onToggleYtMusic = viewModel::setYtMusicEnabled,
+                            onOpenYtMusicSetup = openYtMusicSetup,
+                            onDisconnectYtMusic = { viewModel.ytMusicController.clearCookies() },
                             onTogglePlex = viewModel::setPlexEnabled,
                             onToggleSubsonic = viewModel::setSubsonicEnabled,
                             onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
@@ -394,12 +490,17 @@ fun CadenceApp(
                             spotifyConnected = spotifyState.session.isAuthenticated,
                             spotifyState = spotifyState,
                             spotifyActions = baseSpotifyActions,
+                            ytMusicState = ytMusicState,
+                            ytMusicActions = baseYtMusicActions,
                             plexState = plexState,
                             subsonicState = subsonicState,
                             lyricsState = lyricsState,
                             onRetryLyrics = viewModel::retryLoadLyrics,
                             onToggleLocalMusic = viewModel::setLocalMusicEnabled,
                             onToggleSpotify = viewModel::setSpotifyEnabled,
+                            onToggleYtMusic = viewModel::setYtMusicEnabled,
+                            onOpenYtMusicSetup = openYtMusicSetup,
+                            onDisconnectYtMusic = { viewModel.ytMusicController.clearCookies() },
                             onTogglePlex = viewModel::setPlexEnabled,
                             onToggleSubsonic = viewModel::setSubsonicEnabled,
                             onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
@@ -462,6 +563,8 @@ fun CadenceApp(
                             spotifyConnected = spotifyState.session.isAuthenticated,
                             spotifyState = spotifyState,
                             spotifyActions = baseSpotifyActions,
+                            ytMusicState = ytMusicState,
+                            ytMusicActions = baseYtMusicActions,
                             plexState = plexState,
                             plexConnected = plexState.session.isConnected,
                             plexServerName = plexState.session.serverName,
@@ -471,6 +574,9 @@ fun CadenceApp(
                             onRetryLyrics = viewModel::retryLoadLyrics,
                             onToggleLocalMusic = viewModel::setLocalMusicEnabled,
                             onToggleSpotify = viewModel::setSpotifyEnabled,
+                            onToggleYtMusic = viewModel::setYtMusicEnabled,
+                            onOpenYtMusicSetup = openYtMusicSetup,
+                            onDisconnectYtMusic = { viewModel.ytMusicController.clearCookies() },
                             onTogglePlex = viewModel::setPlexEnabled,
                             onToggleSubsonic = viewModel::setSubsonicEnabled,
                             onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
@@ -614,6 +720,9 @@ fun CadenceApp(
                                     spotifyState = spotifyState,
                                     isSpotifyActive = isSpotifyActive,
                                     spotifyActions = modernSpotifyActions,
+                                    ytMusicState = ytMusicState,
+                                    isYtMusicActive = isYtMusicActive,
+                                    ytMusicActions = modernYtMusicActions,
                                     imageLoader = viewModel.imageLoader,
                                     onSelectTab = viewModel::selectLibraryTab,
                                     onToggleSearch = viewModel::setSearchActive,
@@ -656,6 +765,7 @@ fun CadenceApp(
                                 SettingsScreen(
                                     state = libraryState,
                                     spotifyState = spotifyState,
+                                    ytMusicState = ytMusicState,
                                     plexState = plexState,
                                     subsonicState = subsonicState,
                                     imageLoader = viewModel.imageLoader,
@@ -667,6 +777,9 @@ fun CadenceApp(
                                     onSelectInterfaceMode = viewModel::setInterfaceMode,
                                     onToggleLocalMusic = viewModel::setLocalMusicEnabled,
                                     onToggleSpotify = viewModel::setSpotifyEnabled,
+                                    onToggleYtMusic = viewModel::setYtMusicEnabled,
+                                    onOpenYtMusicSetup = openYtMusicSetup,
+                                    onDisconnectYtMusic = { viewModel.ytMusicController.clearCookies() },
                                     onTogglePlex = viewModel::setPlexEnabled,
                                     onToggleSubsonic = viewModel::setSubsonicEnabled,
                                     onToggleGaplessPlayback = viewModel::setGaplessPlaybackEnabled,
@@ -785,6 +898,42 @@ fun CadenceApp(
                                             onBack = { navController.popBackStack() }
                                         )
                                     }
+
+                                    composable<YtMusicArtistRoute> {
+                                        LaunchedEffect(isYtMusicActive) {
+                                            if (!isYtMusicActive) navController.popBackStack()
+                                        }
+                                        YtMusicArtistDetailScreen(
+                                            state = ytMusicState,
+                                            imageLoader = viewModel.imageLoader,
+                                            actions = modernYtMusicActions,
+                                            onBack = { navController.popBackStack() }
+                                        )
+                                    }
+
+                                    composable<YtMusicAlbumRoute> {
+                                        LaunchedEffect(isYtMusicActive) {
+                                            if (!isYtMusicActive) navController.popBackStack()
+                                        }
+                                        YtMusicAlbumDetailScreen(
+                                            state = ytMusicState,
+                                            imageLoader = viewModel.imageLoader,
+                                            actions = modernYtMusicActions,
+                                            onBack = { navController.popBackStack() }
+                                        )
+                                    }
+
+                                    composable<YtMusicPlaylistRoute> {
+                                        LaunchedEffect(isYtMusicActive) {
+                                            if (!isYtMusicActive) navController.popBackStack()
+                                        }
+                                        YtMusicPlaylistDetailScreen(
+                                            state = ytMusicState,
+                                            imageLoader = viewModel.imageLoader,
+                                            actions = modernYtMusicActions,
+                                            onBack = { navController.popBackStack() }
+                                        )
+                                    }
                                 }
                             }
 
@@ -842,6 +991,24 @@ fun CadenceApp(
                     },
                     onSubmitManualCallback = { viewModel.spotifyController.handleManualCallbackUrl(it) },
                     onDisconnect = { viewModel.spotifyController.signOut() }
+                )
+            }
+
+            // Full-Screen YouTube Music Setup & Sign-In Overlay (accessible from ALL 4 UI modes)
+            AnimatedVisibility(
+                visible = ytMusicState.showSetupScreen,
+                enter = slideInVertically(animationSpec = tween(280)) { it },
+                exit = slideOutVertically(animationSpec = tween(220)) { it }
+            ) {
+                BackHandler {
+                    viewModel.ytMusicController.setSetupScreenVisible(false)
+                }
+                YtMusicSetupScreen(
+                    state = ytMusicState,
+                    onBack = { viewModel.ytMusicController.setSetupScreenVisible(false) },
+                    onSaveCookies = { viewModel.ytMusicController.saveCookies(it) },
+                    onClearCookies = { viewModel.ytMusicController.clearCookies() },
+                    onSaveBaseUrl = { viewModel.ytMusicController.saveBaseUrl(it) }
                 )
             }
 
@@ -931,6 +1098,36 @@ fun CadenceApp(
                     onDismiss = { longPressedPlexAlbum = null },
                     onDownloadAlbum = { quality, format -> viewModel.downloadPlexAlbum(album, quality, format) },
                     onRemoveAlbumDownloads = { viewModel.removePlexAlbumDownloads(album) },
+                    onPlayAlbum = { playTracksWithPermissionCheck(album.tracks, 0, false) }
+                )
+            }
+
+            // Long-press YouTube Music song offline download dialog (shared across all 4 UI modes)
+            longPressedYtMusicTrack?.let { track ->
+                val isDownloaded = track.fileId in ytMusicState.downloadedTrackIds
+                val isDownloading = track.fileId in ytMusicState.downloadingTrackIds
+                YtMusicTrackDownloadDialog(
+                    track = track,
+                    isDownloaded = isDownloaded,
+                    isDownloading = isDownloading,
+                    onDismiss = { longPressedYtMusicTrack = null },
+                    onDownload = { viewModel.downloadYtMusicTrack(track) },
+                    onRemoveDownload = { viewModel.removeYtMusicTrackDownload(track) },
+                    onPlayNow = { playTracksWithPermissionCheck(listOf(track), 0, false) },
+                    onPlayNext = { viewModel.playNextInQueue(track) },
+                    onAddToQueue = { viewModel.appendToQueue(track) }
+                )
+            }
+
+            // Long-press YouTube Music album offline download dialog (shared across all 4 UI modes)
+            longPressedYtMusicAlbum?.let { album ->
+                YtMusicAlbumDownloadDialog(
+                    album = album,
+                    downloadedTrackIds = ytMusicState.downloadedTrackIds,
+                    downloadingTrackIds = ytMusicState.downloadingTrackIds,
+                    onDismiss = { longPressedYtMusicAlbum = null },
+                    onDownloadAlbum = { viewModel.downloadYtMusicAlbum(album) },
+                    onRemoveAlbumDownloads = { viewModel.removeYtMusicAlbumDownloads(album) },
                     onPlayAlbum = { playTracksWithPermissionCheck(album.tracks, 0, false) }
                 )
             }

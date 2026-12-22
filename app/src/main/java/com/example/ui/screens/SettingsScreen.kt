@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -71,11 +72,14 @@ import com.example.ui.CadenceLibraryState
 import com.example.ui.components.SyncProgressBanner
 import com.example.ui.components.formatByteSize
 import com.example.ui.screens.spotify.SpotifyGreen
+import com.example.ui.screens.ytmusic.YtMusicRed
+import com.example.ytmusic.YtMusicUiState
 
 @Composable
 fun SettingsScreen(
     state: CadenceLibraryState,
     spotifyState: SpotifyUiState = SpotifyUiState(),
+    ytMusicState: YtMusicUiState = YtMusicUiState(),
     plexState: PlexUiState = PlexUiState(),
     subsonicState: SubsonicUiState = SubsonicUiState(),
     imageLoader: ImageLoader? = null,
@@ -87,6 +91,7 @@ fun SettingsScreen(
     onSelectInterfaceMode: (AppInterfaceMode) -> Unit,
     onToggleLocalMusic: (Boolean) -> Unit = {},
     onToggleSpotify: (Boolean) -> Unit = {},
+    onToggleYtMusic: (Boolean) -> Unit = {},
     onTogglePlex: (Boolean) -> Unit = {},
     onToggleSubsonic: (Boolean) -> Unit = {},
     onToggleGaplessPlayback: (Boolean) -> Unit = {},
@@ -105,6 +110,8 @@ fun SettingsScreen(
     onOpenBatchDownloadAlbums: () -> Unit = {},
     onOpenSpotifySetupGuide: () -> Unit = {},
     onDisconnectSpotify: () -> Unit = {},
+    onOpenYtMusicSetup: () -> Unit = {},
+    onDisconnectYtMusic: () -> Unit = {},
     onOpenPlexLogin: () -> Unit = {},
     onRescanPlexLibrary: () -> Unit = {},
     onDisconnectPlex: () -> Unit = {},
@@ -392,6 +399,19 @@ fun SettingsScreen(
                         testTag = "settings_category_spotify"
                     )
 
+                    SettingsCategoryCard(
+                        icon = Icons.Filled.LibraryMusic,
+                        title = SettingsCategory.YTMUSIC.title,
+                        subtitle = when {
+                            settings.ytMusicEnabled && ytMusicState.session.isAuthenticated -> "Enabled • Signed in"
+                            settings.ytMusicEnabled -> "Enabled • Browse mode"
+                            else -> "InnerTube login, cookies & endpoint"
+                        },
+                        accentTint = YtMusicRed,
+                        onClick = { selectedCategoryName = SettingsCategory.YTMUSIC.name },
+                        testTag = "settings_category_ytmusic"
+                    )
+
                     Spacer(Modifier.height(96.dp))
                 }
             } else {
@@ -471,6 +491,13 @@ fun SettingsScreen(
                             onSelectSpotifyAudioQuality = onSelectSpotifyAudioQuality,
                             onOpenSpotifySetupGuide = onOpenSpotifySetupGuide,
                             onDisconnectSpotify = onDisconnectSpotify
+                        )
+                        SettingsCategory.YTMUSIC -> YtMusicSettingsPage(
+                            state = state,
+                            ytMusicState = ytMusicState,
+                            onToggleYtMusic = onToggleYtMusic,
+                            onOpenYtMusicSetup = onOpenYtMusicSetup,
+                            onDisconnectYtMusic = onDisconnectYtMusic
                         )
                     }
                     Spacer(Modifier.height(96.dp))

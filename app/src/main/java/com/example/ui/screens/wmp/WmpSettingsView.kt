@@ -76,12 +76,13 @@ import com.example.plex.PlexUiState
 import com.example.subsonic.SubsonicAudioQuality
 import com.example.subsonic.SubsonicUiState
 import com.example.ui.CadenceLibraryState
+import com.example.ytmusic.YtMusicUiState
 import com.example.ui.components.WmpPlexDownloadProgressStrip
 import com.example.ui.theme.OpenSansFamily
 
 /**
  * Categorized Windows 7 Control Panel Settings screen:
- * Top-level Control Panel categories (Appearance, Playback, Local Music, Plex, Subsonic, Spotify)
+ * Top-level Control Panel categories (Appearance, Playback, Local Music, Plex, Subsonic, Spotify, YouTube Music)
  * opening dedicated category pages with full Plex stream cache, queue preloading,
  * and Offline Media Manager controls.
  */
@@ -96,6 +97,7 @@ internal fun WmpSettingsView(
     onSelectInterfaceMode: (AppInterfaceMode) -> Unit,
     onSelectAeroColor: (WmpAeroColor) -> Unit,
     spotifyConnected: Boolean = false,
+    ytMusicState: YtMusicUiState = YtMusicUiState(),
     plexState: PlexUiState = PlexUiState(),
     plexConnected: Boolean = false,
     plexServerName: String = "",
@@ -103,6 +105,9 @@ internal fun WmpSettingsView(
     subsonicState: SubsonicUiState = SubsonicUiState(),
     onToggleLocalMusic: (Boolean) -> Unit = {},
     onToggleSpotify: (Boolean) -> Unit = {},
+    onToggleYtMusic: (Boolean) -> Unit = {},
+    onOpenYtMusicSetup: () -> Unit = {},
+    onDisconnectYtMusic: () -> Unit = {},
     onTogglePlex: (Boolean) -> Unit = {},
     onToggleSubsonic: (Boolean) -> Unit = {},
     onToggleGaplessPlayback: (Boolean) -> Unit = {},
@@ -195,6 +200,11 @@ internal fun WmpSettingsView(
                                     if (settings.subsonicEnabled) "Not connected" else "Off"
                                 }
                                 SettingsCategory.SPOTIFY -> if (spotifyConnected) "Connected" else if (settings.spotifyEnabled) "Not connected" else "Off"
+                                SettingsCategory.YTMUSIC -> when {
+                                    settings.ytMusicEnabled && ytMusicState.session.isAuthenticated -> "Enabled • Signed in"
+                                    settings.ytMusicEnabled -> "Enabled • Browse mode"
+                                    else -> "Off"
+                                }
                             }
 
                             WmpWin7ExplorerItemSurface(
@@ -1012,6 +1022,61 @@ internal fun WmpSettingsView(
                                         .fillMaxWidth()
                                         .testTag("wmp_settings_spotify_setup")
                                 )
+
+                                Text(
+                                    text = "Spotify and YouTube Music cannot be enabled at the same time.",
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 11.sp,
+                                    color = Win7Tokens.TextSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsCategory.YTMUSIC -> {
+                        WmpControlPanelSection(
+                            title = "YouTube Music",
+                            subtitle = if (ytMusicState.session.isAuthenticated) "Signed in via InnerTube cookies" else "Browse & stream via InnerTube"
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                WmpAeroGlossyButton(
+                                    label = "YouTube Music: ${if (settings.ytMusicEnabled) "On" else "Off"}",
+                                    selected = settings.ytMusicEnabled,
+                                    palette = palette,
+                                    onClick = { onToggleYtMusic(!settings.ytMusicEnabled) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_ytmusic")
+                                )
+
+                                Text(
+                                    text = "YouTube Music and Spotify cannot be enabled at the same time.",
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 11.sp,
+                                    color = Win7Tokens.TextSecondary
+                                )
+
+                                WmpAeroGlossyButton(
+                                    label = if (ytMusicState.session.isAuthenticated) "Setup & Sign In (Signed In)" else "Setup & Sign In",
+                                    selected = false,
+                                    palette = palette,
+                                    onClick = onOpenYtMusicSetup,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("wmp_settings_ytmusic_setup")
+                                )
+
+                                if (ytMusicState.session.isAuthenticated) {
+                                    WmpAeroGlossyButton(
+                                        label = "Sign Out (Clear Cookies)",
+                                        selected = false,
+                                        palette = palette,
+                                        onClick = onDisconnectYtMusic,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wmp_settings_ytmusic_signout")
+                                    )
+                                }
                             }
                         }
                     }

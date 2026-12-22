@@ -60,6 +60,7 @@ import com.example.data.local.WmpVisualizerPreset
 import com.example.lyrics.LyricsUiState
 import com.example.playback.PlaybackUiState
 import com.example.ui.components.CadenceArtwork
+import com.example.ui.components.CadenceCastButton
 import com.example.ui.components.SyncedLyricsPane
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.OpenSansFamily
@@ -185,17 +186,25 @@ internal fun WmpNowPlayingView(
                     }
                 }
 
-                if (track != null) {
-                    IconButton(
-                        onClick = { onToggleFavorite(track) },
-                        modifier = Modifier.testTag("wmp_np_favorite")
-                    ) {
-                        Icon(
-                            imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = stringResource(R.string.cd_favorite),
-                            tint = if (track.isFavorite) Color(0xFFFF6E91) else Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(22.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (track != null && !track.isYtMusicTrack) {
+                        CadenceCastButton(
+                            tint = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.testTag("wmp_np_cast")
                         )
+                    }
+                    if (track != null) {
+                        IconButton(
+                            onClick = { onToggleFavorite(track) },
+                            modifier = Modifier.testTag("wmp_np_favorite")
+                        ) {
+                            Icon(
+                                imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = stringResource(R.string.cd_favorite),
+                                tint = if (track.isFavorite) Color(0xFFFF6E91) else Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                 }
             }

@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -189,67 +191,62 @@ fun ArtistDetailScreen(
                         )
                     }
 
-                    artist.albums.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            pair.forEach { album ->
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .combinedClickable(
-                                            onClick = { onOpenAlbum(album.key) },
-                                            onLongClick = {
-                                                if (album.tracks.any { it.isPlexTrack }) {
-                                                    onLongPressAlbum(album)
-                                                }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(artist.albums, key = { it.key }) { album ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .width(156.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .combinedClickable(
+                                        onClick = { onOpenAlbum(album.key) },
+                                        onLongClick = {
+                                            if (album.tracks.any { it.isPlexTrack }) {
+                                                onLongPressAlbum(album)
                                             }
-                                        )
-                                        .testTag("artist_album_card_${album.key}")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        CadenceArtwork(
-                                            artworkUrl = album.artworkUrl,
-                                            contentDescription = "${album.name} album artwork",
-                                            imageLoader = imageLoader,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(1f),
-                                            shape = RoundedCornerShape(8.dp),
-                                            fallbackLabel = album.name
-                                        )
-                                        Column {
-                                            Text(
-                                                text = album.name,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            val meta = buildString {
-                                                if (album.year != null) append("${album.year} • ")
-                                                append("${album.trackCount} tracks")
-                                            }
-                                            Text(
-                                                text = meta,
-                                                style = CadenceMonoStyle,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
                                         }
+                                    )
+                                    .testTag("artist_album_card_${album.key}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CadenceArtwork(
+                                        artworkUrl = album.artworkUrl,
+                                        contentDescription = "${album.name} album artwork",
+                                        imageLoader = imageLoader,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        fallbackLabel = album.name
+                                    )
+                                    Column {
+                                        Text(
+                                            text = album.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val meta = buildString {
+                                            if (album.year != null) append("${album.year} • ")
+                                            append("${album.trackCount} tracks")
+                                        }
+                                        Text(
+                                            text = meta,
+                                            style = CadenceMonoStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
-                            }
-                            if (pair.size == 1) {
-                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }

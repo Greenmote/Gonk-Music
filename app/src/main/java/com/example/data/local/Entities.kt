@@ -61,12 +61,24 @@ data class TrackEntity(
             null
         }
 
+    val isYtMusicTrack: Boolean
+        get() = sourceType == SOURCE_YTMUSIC || fileId.startsWith(YTMUSIC_TRACK_PREFIX)
+
+    val ytMusicVideoId: String?
+        get() = if (isYtMusicTrack) {
+            fileId.removePrefix(YTMUSIC_TRACK_PREFIX).takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+
     /**
-     * Local, Plex, and Subsonic tracks are always eligible for Albums and Artists views; Spotify tracks are
-     * only included in Albums and Artists when they belong to a user-saved Spotify album.
+     * Local, Plex, and Subsonic tracks are always eligible for Albums and Artists views;
+     * Spotify and YouTube Music tracks are only included in Albums and Artists when they
+     * belong to a user-saved album (not individual liked songs).
      */
     val isIncludedInAlbumsAndArtists: Boolean
-        get() = !isSpotifyTrack || folderId == SPOTIFY_FOLDER_SAVED_ALBUM
+        get() = (!isSpotifyTrack || folderId == SPOTIFY_FOLDER_SAVED_ALBUM) &&
+            (!isYtMusicTrack || folderId == YTMUSIC_FOLDER_SAVED_ALBUM)
 
     companion object {
         const val CURRENT_METADATA_VERSION = 3
@@ -74,12 +86,16 @@ data class TrackEntity(
         const val SOURCE_SPOTIFY = "SPOTIFY"
         const val SOURCE_PLEX = "PLEX"
         const val SOURCE_SUBSONIC = "SUBSONIC"
+        const val SOURCE_YTMUSIC = "YTMUSIC"
         const val SPOTIFY_FOLDER_LIBRARY = "spotify_library"
         const val SPOTIFY_FOLDER_SAVED_ALBUM = "spotify_saved_album"
         const val PLEX_FOLDER_STREAM = "plex_stream"
         const val PLEX_FOLDER_OFFLINE = "plex_offline"
         const val SUBSONIC_SONG_PREFIX = "subsonic:song:"
         const val SUBSONIC_FOLDER_STREAM = "subsonic_stream"
+        const val YTMUSIC_TRACK_PREFIX = "ytmusic:"
+        const val YTMUSIC_FOLDER_LIBRARY = "ytmusic_library"
+        const val YTMUSIC_FOLDER_SAVED_ALBUM = "ytmusic_saved_album"
     }
 }
 

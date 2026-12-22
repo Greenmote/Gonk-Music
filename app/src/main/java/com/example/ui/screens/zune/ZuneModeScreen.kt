@@ -97,6 +97,8 @@ import com.example.spotify.SpotifyUiState
 import com.example.subsonic.SubsonicAudioQuality
 import com.example.subsonic.SubsonicUiState
 import com.example.ui.CadenceLibraryState
+import com.example.ytmusic.YtMusicDiscoveryActions
+import com.example.ytmusic.YtMusicUiState
 import com.example.ui.components.CadenceArtwork
 import com.example.ui.components.ZunePlexDownloadProgressStrip
 import com.example.ui.theme.OpenSansFamily
@@ -111,9 +113,13 @@ private sealed interface ZuneRoute {
     data class AlbumDetail(val albumKey: String) : ZuneRoute
     data class GenreDetail(val genreName: String) : ZuneRoute
     data object SpotifyPlaylists : ZuneRoute
+    data object YtMusicPodcasts : ZuneRoute
     data object SpotifyArtist : ZuneRoute
     data object SpotifyAlbum : ZuneRoute
     data object SpotifyPlaylist : ZuneRoute
+    data object YtMusicArtist : ZuneRoute
+    data object YtMusicAlbum : ZuneRoute
+    data object YtMusicPlaylist : ZuneRoute
     data object NowPlaying : ZuneRoute
     data object Search : ZuneRoute
     data object Settings : ZuneRoute
@@ -144,12 +150,17 @@ fun ZuneModeScreen(
     spotifyConnected: Boolean = false,
     spotifyState: SpotifyUiState = SpotifyUiState(),
     spotifyActions: SpotifyDiscoveryActions = SpotifyDiscoveryActions(),
+    ytMusicState: YtMusicUiState = YtMusicUiState(),
+    ytMusicActions: YtMusicDiscoveryActions = YtMusicDiscoveryActions(),
     plexState: PlexUiState = PlexUiState(),
     subsonicState: SubsonicUiState = SubsonicUiState(),
     lyricsState: LyricsUiState = LyricsUiState(),
     onRetryLyrics: () -> Unit = {},
     onToggleLocalMusic: (Boolean) -> Unit = {},
     onToggleSpotify: (Boolean) -> Unit = {},
+    onToggleYtMusic: (Boolean) -> Unit = {},
+    onOpenYtMusicSetup: () -> Unit = {},
+    onDisconnectYtMusic: () -> Unit = {},
     onTogglePlex: (Boolean) -> Unit = {},
     onToggleSubsonic: (Boolean) -> Unit = {},
     onToggleGaplessPlayback: (Boolean) -> Unit = {},
@@ -194,6 +205,7 @@ fun ZuneModeScreen(
     modifier: Modifier = Modifier
 ) {
     val isSpotifyActive = !libraryState.isOffline && libraryState.settings.spotifyEnabled && spotifyConnected
+    val isYtMusicActive = libraryState.settings.ytMusicEnabled && !libraryState.settings.spotifyEnabled
     val accentColor = Color(zuneAccentColor.hex)
     val routeStack = remember { mutableStateListOf<ZuneRoute>(ZuneRoute.Home) }
     var navDir by remember { mutableIntStateOf(1) }
@@ -337,6 +349,35 @@ fun ZuneModeScreen(
         )
     }
 
+    val zuneYtMusicActions = remember(ytMusicActions) {
+        ytMusicActions.copy(
+            onOpenArtist = { browseId ->
+                ytMusicActions.onOpenArtist(browseId)
+                push(ZuneRoute.YtMusicArtist)
+            },
+            onOpenAlbum = { browseId ->
+                ytMusicActions.onOpenAlbum(browseId)
+                push(ZuneRoute.YtMusicAlbum)
+            },
+            onOpenPlaylist = { playlistId ->
+                ytMusicActions.onOpenPlaylist(playlistId)
+                push(ZuneRoute.YtMusicPlaylist)
+            },
+            onPlayTrack = { track, playlistId ->
+                ytMusicActions.onPlayTrack(track, playlistId)
+                if (currentRoute != ZuneRoute.NowPlaying) {
+                    push(ZuneRoute.NowPlaying)
+                }
+            },
+            onPlayTracks = { tracks, idx, shuffle ->
+                ytMusicActions.onPlayTracks(tracks, idx, shuffle)
+                if (currentRoute != ZuneRoute.NowPlaying) {
+                    push(ZuneRoute.NowPlaying)
+                }
+            }
+        )
+    }
+
     val playAndOpenNowPlaying: (List<TrackEntity>, Int, Boolean) -> Unit = { tracks, idx, shuffle ->
         if (tracks.isNotEmpty()) {
             onPlayTracks(tracks, idx, shuffle)
@@ -378,6 +419,9 @@ fun ZuneModeScreen(
                         spotifyState = spotifyState,
                         isSpotifyActive = isSpotifyActive,
                         spotifyActions = zuneSpotifyActions,
+                        ytMusicState = ytMusicState,
+                        isYtMusicActive = isYtMusicActive,
+                        ytMusicActions = zuneYtMusicActions,
                         accentColor = accentColor,
                         imageLoader = imageLoader,
                         selectedPane = savedHomePane,
@@ -388,12 +432,18 @@ fun ZuneModeScreen(
                             ) {
                                 spotifyActions.onEnsureHomeLoaded()
                             }
+                            if (pane == ZuneHomePane.HOME && isYtMusicActive &&
+                                !ytMusicState.homeFeed.hasLoaded && !ytMusicState.homeFeed.isLoading
+                            ) {
+                                ytMusicActions.onRefreshHome()
+                            }
                         },
                         homeDiscoveryListState = homeDiscoveryListState,
                         spotifyListState = homeSpotifyListState,
                         mainScrollState = homeMainScrollState,
                         favoritesListState = homeFavoritesListState,
                         onOpenSpotifyPlaylists = { push(ZuneRoute.SpotifyPlaylists) },
+                        onOpenYtMusicPodcasts = { push(ZuneRoute.YtMusicPodcasts) },
                         onOpenMusicPivot = { pivot -> push(ZuneRoute.MusicHub(pivot)) },
                         onOpenAlbum = { albumKey -> push(ZuneRoute.AlbumDetail(albumKey)) },
                         onOpenArtist = { artistName -> push(ZuneRoute.ArtistDetail(artistName)) },
@@ -520,6 +570,15 @@ fun ZuneModeScreen(
                         onBack = { pop() }
                     )
                 }
+                ZuneRoute.YtMusicPodcasts -> {
+                    ZuneYtMusicPodcastsView(
+                        state = ytMusicState,
+                        accentColor = accentColor,
+                        imageLoader = imageLoader,
+                        actions = zuneYtMusicActions,
+                        onBack = { pop() }
+                    )
+                }
                 ZuneRoute.SpotifyArtist -> {
                     ZuneSpotifyArtistDetailView(
                         spotifyState = spotifyState,
@@ -550,12 +609,42 @@ fun ZuneModeScreen(
                         onBack = { pop() }
                     )
                 }
+                ZuneRoute.YtMusicArtist -> {
+                    ZuneYtMusicArtistDetailOverlay(
+                        state = ytMusicState,
+                        accentColor = accentColor,
+                        imageLoader = imageLoader,
+                        actions = zuneYtMusicActions,
+                        onBack = { pop() }
+                    )
+                }
+                ZuneRoute.YtMusicAlbum -> {
+                    ZuneYtMusicAlbumDetailOverlay(
+                        state = ytMusicState,
+                        accentColor = accentColor,
+                        imageLoader = imageLoader,
+                        actions = zuneYtMusicActions,
+                        onBack = { pop() }
+                    )
+                }
+                ZuneRoute.YtMusicPlaylist -> {
+                    ZuneYtMusicPlaylistDetailOverlay(
+                        state = ytMusicState,
+                        accentColor = accentColor,
+                        imageLoader = imageLoader,
+                        actions = zuneYtMusicActions,
+                        onBack = { pop() }
+                    )
+                }
                 ZuneRoute.Search -> {
                     ZuneSearchView(
                         libraryState = libraryState,
                         spotifyState = spotifyState,
                         isSpotifyActive = isSpotifyActive,
                         spotifyActions = zuneSpotifyActions,
+                        ytMusicState = ytMusicState,
+                        isYtMusicActive = isYtMusicActive,
+                        ytMusicActions = zuneYtMusicActions,
                         currentPlayingTrackId = currentTrack?.fileId,
                         accentColor = accentColor,
                         imageLoader = imageLoader,
@@ -574,6 +663,7 @@ fun ZuneModeScreen(
                         playbackState = livePlaybackState,
                         plexState = plexState,
                         subsonicState = subsonicState,
+                        ytMusicState = ytMusicState,
                         accentColor = accentColor,
                         selectedAccent = zuneAccentColor,
                         onBack = { pop() },
@@ -582,6 +672,9 @@ fun ZuneModeScreen(
                         spotifyConnected = spotifyConnected,
                         onToggleLocalMusic = onToggleLocalMusic,
                         onToggleSpotify = onToggleSpotify,
+                        onToggleYtMusic = onToggleYtMusic,
+                        onOpenYtMusicSetup = onOpenYtMusicSetup,
+                        onDisconnectYtMusic = onDisconnectYtMusic,
                         onTogglePlex = onTogglePlex,
                         onToggleSubsonic = onToggleSubsonic,
                         onToggleGaplessPlayback = onToggleGaplessPlayback,
@@ -742,6 +835,9 @@ private fun ZuneHomePanorama(
     spotifyState: SpotifyUiState,
     isSpotifyActive: Boolean,
     spotifyActions: SpotifyDiscoveryActions,
+    ytMusicState: YtMusicUiState,
+    isYtMusicActive: Boolean,
+    ytMusicActions: YtMusicDiscoveryActions,
     accentColor: Color,
     imageLoader: ImageLoader,
     selectedPane: ZuneHomePane,
@@ -751,6 +847,7 @@ private fun ZuneHomePanorama(
     mainScrollState: ScrollState,
     favoritesListState: LazyListState,
     onOpenSpotifyPlaylists: () -> Unit,
+    onOpenYtMusicPodcasts: () -> Unit,
     onOpenMusicPivot: (Int) -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
@@ -864,30 +961,46 @@ private fun ZuneHomePanorama(
                 modifier = Modifier.weight(1f)
             ) { page ->
                 when (visiblePanes.getOrElse(page) { ZuneHomePane.HOME }) {
-                    ZuneHomePane.HOME -> ZuneHomeDiscoveryPane(
-                        libraryState = libraryState,
-                        listState = homeDiscoveryListState,
-                        currentPlayingTrackId = currentTrack?.fileId,
-                        accentColor = accentColor,
-                        imageLoader = imageLoader,
-                        onOpenAlbum = onOpenAlbum,
-                        onOpenArtist = onOpenArtist,
-                        onOpenGenre = onOpenGenre,
-                        onOpenSettings = onOpenSettings,
-                        onPlayTracks = onPlayTracks,
-                        onToggleFavorite = onToggleFavorite,
-                        onLongPressTrack = onLongPressTrack,
-                        onLongPressAlbum = onLongPressAlbum,
-                        onReshuffleHome = onReshuffleHome
-                    )
+                    ZuneHomePane.HOME -> if (isYtMusicActive) {
+                        LaunchedEffect(Unit) {
+                            if (!ytMusicState.homeFeed.hasLoaded && !ytMusicState.homeFeed.isLoading) {
+                                ytMusicActions.onRefreshHome()
+                            }
+                        }
+                        ZuneYtMusicHomePane(
+                            state = ytMusicState,
+                            accentColor = accentColor,
+                            imageLoader = imageLoader,
+                            actions = ytMusicActions
+                        )
+                    } else {
+                        ZuneHomeDiscoveryPane(
+                            libraryState = libraryState,
+                            listState = homeDiscoveryListState,
+                            currentPlayingTrackId = currentTrack?.fileId,
+                            accentColor = accentColor,
+                            imageLoader = imageLoader,
+                            onOpenAlbum = onOpenAlbum,
+                            onOpenArtist = onOpenArtist,
+                            onOpenGenre = onOpenGenre,
+                            onOpenSettings = onOpenSettings,
+                            onPlayTracks = onPlayTracks,
+                            onToggleFavorite = onToggleFavorite,
+                            onLongPressTrack = onLongPressTrack,
+                            onLongPressAlbum = onLongPressAlbum,
+                            onReshuffleHome = onReshuffleHome
+                        )
+                    }
                     ZuneHomePane.COLLECTION -> ZuneHomeMainMenuPane(
                         libraryState = libraryState,
                         currentTrack = currentTrack,
                         isSpotifyActive = isSpotifyActive,
+                isYtMusicActive = isYtMusicActive,
                         spotifyPlaylistCount = spotifyState.playlists.size,
                         accentColor = accentColor,
                         scrollState = mainScrollState,
                         onOpenSpotifyPlaylists = onOpenSpotifyPlaylists,
+                onOpenYtMusicPodcasts = onOpenYtMusicPodcasts,
                         onOpenMusicPivot = onOpenMusicPivot,
                         onOpenNowPlaying = onOpenNowPlaying,
                         onOpenSearch = onOpenSearch,
@@ -921,10 +1034,12 @@ private fun ZuneHomeMainMenuPane(
     libraryState: CadenceLibraryState,
     currentTrack: TrackEntity?,
     isSpotifyActive: Boolean,
+    isYtMusicActive: Boolean,
     spotifyPlaylistCount: Int,
     accentColor: Color,
     scrollState: ScrollState,
     onOpenSpotifyPlaylists: () -> Unit,
+    onOpenYtMusicPodcasts: () -> Unit,
     onOpenMusicPivot: (Int) -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -985,6 +1100,17 @@ private fun ZuneHomeMainMenuPane(
                 isHighlighted = false,
                 onClick = onOpenSpotifyPlaylists,
                 testTag = "zune_home_playlists"
+            )
+        }
+
+        if (isYtMusicActive) {
+            ZuneHomeHubItem(
+                title = "podcasts",
+                subtitle = null,
+                accentColor = accentColor,
+                isHighlighted = false,
+                onClick = onOpenYtMusicPodcasts,
+                testTag = "zune_home_podcasts"
             )
         }
 

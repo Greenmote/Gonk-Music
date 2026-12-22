@@ -74,6 +74,7 @@ import com.example.data.repository.RepeatMode
 import com.example.lyrics.LyricsUiState
 import com.example.playback.PlaybackUiState
 import com.example.ui.components.CadenceArtwork
+import com.example.ui.components.CadenceCastButton
 import com.example.ui.components.SyncedLyricsPane
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.OpenSansFamily
@@ -501,6 +502,12 @@ private fun ZuneNowPlayingMainPage(
                             contentDescription = stringResource(R.string.cd_repeat),
                             tint = if (playbackState.repeatMode != RepeatMode.OFF) accentColor else ZuneColors.TextSecondary,
                             modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    if (!track.isYtMusicTrack) {
+                        CadenceCastButton(
+                            tint = ZuneColors.TextPrimary,
+                            modifier = Modifier.testTag("zune_np_cast")
                         )
                     }
                 }

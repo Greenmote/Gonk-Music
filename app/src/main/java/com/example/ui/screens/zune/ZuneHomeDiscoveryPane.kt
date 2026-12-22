@@ -11,16 +11,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -102,13 +101,12 @@ internal fun ZuneHomeDiscoveryPane(
     val heroBrush = remember(accentColor) { zuneSignatureBrush(accentColor) }
     val genreBorderColor = remember(accentColor) { accentColor.copy(alpha = 0.55f) }
 
-    // Hoisted horizontal shelf scroll states so vertical scrolling never recreates LazyListState
-    val recentlyPlayedRowState = remember { LazyListState() }
-    val randomAlbumsRowState = remember { LazyListState() }
-    val randomArtistsRowState = remember { LazyListState() }
-    val genresRowState = remember { LazyListState() }
-    val recentlyAddedRowState = remember { LazyListState() }
-    val offlineRowState = remember { LazyListState() }
+    val recentlyPlayedRows = remember(recentlyPlayedEntries) { recentlyPlayedEntries.chunked(4) }
+    val randomAlbumRows = remember(randomPicks.randomAlbums) { randomPicks.randomAlbums.chunked(4) }
+    val randomArtistRows = remember(randomPicks.randomArtists) { randomPicks.randomArtists.chunked(4) }
+    val genreRows = remember(staticShelves.featuredGenres) { staticShelves.featuredGenres.chunked(4) }
+    val recentlyAddedRows = remember(staticShelves.recentlyAddedAlbums) { staticShelves.recentlyAddedAlbums.chunked(4) }
+    val offlineAlbumRows = remember(staticShelves.offlineAlbums) { staticShelves.offlineAlbums.chunked(4) }
 
     LazyColumn(
         state = listState,
@@ -251,21 +249,23 @@ internal fun ZuneHomeDiscoveryPane(
                     onAction = { onPlayTracks(libraryState.recentlyPlayedTracks, 0, false) }
                 )
             }
-            item(key = "zune_home_recently_played_row", contentType = "recent_shelf") {
-                LazyRow(
-                    state = recentlyPlayedRowState,
-                    contentPadding = PaddingValues(start = 22.dp, end = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemsIndexed(
+                items = recentlyPlayedRows,
+                key = { idx, pair -> "zune_recent_pair_${idx}_${pair.first().key}" },
+                contentType = { _, _ -> "zune_recent_grid_row" }
+            ) { idx, pair ->
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 20.dp)
-                        .height(136.dp)
+                        .padding(
+                            start = 22.dp,
+                            end = 22.dp,
+                            top = if (idx == 0) 6.dp else 0.dp,
+                            bottom = if (idx == recentlyPlayedRows.lastIndex) 20.dp else 10.dp
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(
-                        items = recentlyPlayedEntries,
-                        key = { "zune_${it.key}" },
-                        contentType = { "zune_recent_tile" }
-                    ) { entry ->
+                    pair.forEach { entry ->
                         when (entry) {
                             is RecentlyPlayedEntry.Song -> {
                                 val track = entry.track
@@ -280,7 +280,8 @@ internal fun ZuneHomeDiscoveryPane(
                                     accentColor = accentColor,
                                     imageLoader = imageLoader,
                                     onClick = { onPlayTracks(libraryState.recentlyPlayedTracks, entry.recentTrackIndex, false) },
-                                    onLongClick = { onLongPressTrack(track) }
+                                    onLongClick = { onLongPressTrack(track) },
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                             is RecentlyPlayedEntry.Album -> {
@@ -295,7 +296,8 @@ internal fun ZuneHomeDiscoveryPane(
                                     accentColor = accentColor,
                                     imageLoader = imageLoader,
                                     onClick = { onOpenAlbum(album.key) },
-                                    onLongClick = { onLongPressAlbum(album) }
+                                    onLongClick = { onLongPressAlbum(album) },
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                             is RecentlyPlayedEntry.Artist -> {
@@ -310,10 +312,14 @@ internal fun ZuneHomeDiscoveryPane(
                                     accentColor = accentColor,
                                     imageLoader = imageLoader,
                                     onClick = { onOpenArtist(artist.name) },
-                                    onLongClick = {}
+                                    onLongClick = {},
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
+                    }
+                    repeat(4 - pair.size) {
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -329,27 +335,33 @@ internal fun ZuneHomeDiscoveryPane(
                     onAction = onReshuffleHome
                 )
             }
-            item(key = "zune_home_random_albums_row", contentType = "album_shelf") {
-                LazyRow(
-                    state = randomAlbumsRowState,
-                    contentPadding = PaddingValues(start = 22.dp, end = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemsIndexed(
+                items = randomAlbumRows,
+                key = { idx, pair -> "zune_rand_alb_pair_${idx}_${pair.first().key}" },
+                contentType = { _, _ -> "zune_album_grid_row" }
+            ) { idx, pair ->
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 20.dp)
-                        .height(144.dp)
+                        .padding(
+                            start = 22.dp,
+                            end = 22.dp,
+                            top = if (idx == 0) 6.dp else 0.dp,
+                            bottom = if (idx == randomAlbumRows.lastIndex) 20.dp else 10.dp
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(
-                        items = randomPicks.randomAlbums,
-                        key = { "zune_rand_alb_${it.key}" },
-                        contentType = { "zune_album_tile" }
-                    ) { album ->
+                    pair.forEach { album ->
                         ZuneMetroAlbumTile(
                             album = album,
                             imageLoader = imageLoader,
                             onClick = { onOpenAlbum(album.key) },
-                            onLongClick = { onLongPressAlbum(album) }
+                            onLongClick = { onLongPressAlbum(album) },
+                            modifier = Modifier.weight(1f)
                         )
+                    }
+                    repeat(4 - pair.size) {
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -365,31 +377,35 @@ internal fun ZuneHomeDiscoveryPane(
                     onAction = onReshuffleHome
                 )
             }
-            item(key = "zune_home_random_artists_row", contentType = "artist_shelf") {
-                LazyRow(
-                    state = randomArtistsRowState,
-                    contentPadding = PaddingValues(start = 22.dp, end = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+            itemsIndexed(
+                items = randomArtistRows,
+                key = { idx, pair -> "zune_rand_art_pair_${idx}_${pair.first().name}" },
+                contentType = { _, _ -> "zune_artist_grid_row" }
+            ) { idx, pair ->
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 20.dp)
-                        .height(162.dp)
+                        .padding(
+                            start = 22.dp,
+                            end = 22.dp,
+                            top = if (idx == 0) 6.dp else 0.dp,
+                            bottom = if (idx == randomArtistRows.lastIndex) 20.dp else 14.dp
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(
-                        items = randomPicks.randomArtists,
-                        key = { "zune_rand_art_${it.name}" },
-                        contentType = { "zune_artist_tile" }
-                    ) { artist ->
+                    pair.forEach { artist ->
                         Column(
                             modifier = Modifier
-                                .width(118.dp)
+                                .weight(1f)
                                 .clickable { onOpenArtist(artist.name) }
                         ) {
                             CadenceArtwork(
                                 artworkUrl = artist.artworkUrl,
                                 contentDescription = artist.name,
                                 imageLoader = imageLoader,
-                                modifier = Modifier.size(118.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f),
                                 shape = RectangleShape,
                                 fallbackLabel = artist.name,
                                 decodeSizePx = 288
@@ -412,6 +428,9 @@ internal fun ZuneHomeDiscoveryPane(
                                 maxLines = 1
                             )
                         }
+                    }
+                    repeat(4 - pair.size) {
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -449,7 +468,7 @@ internal fun ZuneHomeDiscoveryPane(
                         )
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CadenceArtwork(
                         artworkUrl = track.artworkUrl,
@@ -499,24 +518,26 @@ internal fun ZuneHomeDiscoveryPane(
                     accentColor = accentColor
                 )
             }
-            item(key = "zune_home_genres_row", contentType = "genre_shelf") {
-                LazyRow(
-                    state = genresRowState,
-                    contentPadding = PaddingValues(start = 22.dp, end = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemsIndexed(
+                items = genreRows,
+                key = { idx, pair -> "zune_genre_pair_${idx}_${pair.first().name}" },
+                contentType = { _, _ -> "zune_genre_grid_row" }
+            ) { idx, pair ->
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 20.dp)
-                        .height(68.dp)
+                        .padding(
+                            start = 22.dp,
+                            end = 22.dp,
+                            top = if (idx == 0) 6.dp else 0.dp,
+                            bottom = if (idx == genreRows.lastIndex) 20.dp else 10.dp
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(
-                        items = staticShelves.featuredGenres,
-                        key = { "zune_genre_${it.name}" },
-                        contentType = { "zune_genre_tile" }
-                    ) { genre ->
+                    pair.forEach { genre ->
                         Box(
                             modifier = Modifier
-                                .width(146.dp)
+                                .weight(1f)
                                 .height(68.dp)
                                 .background(Color(0xFF141414))
                                 .border(1.dp, genreBorderColor, RectangleShape)
@@ -543,6 +564,9 @@ internal fun ZuneHomeDiscoveryPane(
                             }
                         }
                     }
+                    repeat(4 - pair.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -555,27 +579,33 @@ internal fun ZuneHomeDiscoveryPane(
                     accentColor = accentColor
                 )
             }
-            item(key = "zune_home_recently_added_row", contentType = "album_shelf") {
-                LazyRow(
-                    state = recentlyAddedRowState,
-                    contentPadding = PaddingValues(start = 22.dp, end = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemsIndexed(
+                items = recentlyAddedRows,
+                key = { idx, pair -> "zune_recent_add_pair_${idx}_${pair.first().key}" },
+                contentType = { _, _ -> "zune_album_grid_row" }
+            ) { idx, pair ->
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 20.dp)
-                        .height(144.dp)
+                        .padding(
+                            start = 22.dp,
+                            end = 22.dp,
+                            top = if (idx == 0) 6.dp else 0.dp,
+                            bottom = if (idx == recentlyAddedRows.lastIndex) 20.dp else 10.dp
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(
-                        items = staticShelves.recentlyAddedAlbums,
-                        key = { "zune_recent_add_${it.key}" },
-                        contentType = { "zune_album_tile" }
-                    ) { album ->
+                    pair.forEach { album ->
                         ZuneMetroAlbumTile(
                             album = album,
                             imageLoader = imageLoader,
                             onClick = { onOpenAlbum(album.key) },
-                            onLongClick = { onLongPressAlbum(album) }
+                            onLongClick = { onLongPressAlbum(album) },
+                            modifier = Modifier.weight(1f)
                         )
+                    }
+                    repeat(4 - pair.size) {
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -589,27 +619,33 @@ internal fun ZuneHomeDiscoveryPane(
                     accentColor = accentColor
                 )
             }
-            item(key = "zune_home_offline_row", contentType = "album_shelf") {
-                LazyRow(
-                    state = offlineRowState,
-                    contentPadding = PaddingValues(start = 22.dp, end = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemsIndexed(
+                items = offlineAlbumRows,
+                key = { idx, pair -> "zune_offline_pair_${idx}_${pair.first().key}" },
+                contentType = { _, _ -> "zune_album_grid_row" }
+            ) { idx, pair ->
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 20.dp)
-                        .height(144.dp)
+                        .padding(
+                            start = 22.dp,
+                            end = 22.dp,
+                            top = if (idx == 0) 6.dp else 0.dp,
+                            bottom = if (idx == offlineAlbumRows.lastIndex) 20.dp else 10.dp
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(
-                        items = staticShelves.offlineAlbums,
-                        key = { "zune_offline_${it.key}" },
-                        contentType = { "zune_album_tile" }
-                    ) { album ->
+                    pair.forEach { album ->
                         ZuneMetroAlbumTile(
                             album = album,
                             imageLoader = imageLoader,
                             onClick = { onOpenAlbum(album.key) },
-                            onLongClick = { onLongPressAlbum(album) }
+                            onLongClick = { onLongPressAlbum(album) },
+                            modifier = Modifier.weight(1f)
                         )
+                    }
+                    repeat(4 - pair.size) {
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -629,11 +665,12 @@ private fun ZuneRecentlyPlayedTile(
     accentColor: Color,
     imageLoader: ImageLoader,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = Modifier
-            .size(136.dp)
+        modifier = modifier
+            .aspectRatio(1f)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -752,11 +789,12 @@ private fun ZuneMetroAlbumTile(
     album: AlbumSummary,
     imageLoader: ImageLoader,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = Modifier
-            .size(144.dp)
+        modifier = modifier
+            .aspectRatio(1f)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick

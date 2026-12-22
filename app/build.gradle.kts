@@ -11,7 +11,7 @@ plugins {
 
 android {
   namespace = "com.example"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  compileSdk = 37
 
   defaultConfig {
     applicationId = "com.example"
@@ -117,6 +117,7 @@ dependencies {
   // implementation(libs.play.services.auth)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.session)
+  implementation(libs.androidx.media3.cast)
   // implementation(libs.androidx.media3.datasource.okhttp)
   implementation(libs.androidx.media3.common)
   // implementation(libs.firebase.appcheck.recaptcha)
@@ -127,6 +128,11 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  implementation(libs.innertubex) {
+    exclude(group = "com.github.MetrolistGroup.innertubex", module = "innertubex-desktop")
+    exclude(group = "com.github.MetrolistGroup.quackjs", module = "quackjs-desktop")
+  }
+  implementation(libs.ktor.client.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

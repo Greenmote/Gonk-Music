@@ -53,7 +53,8 @@ enum class SettingsCategory(val title: String, val subtitle: String) {
     LOCAL_MUSIC("Local Music", "Audio permissions, music folders, and library scans"),
     PLEX("Plex", "Server login, stream quality, caching, and offline media"),
     SUBSONIC("Subsonic / Navidrome", "Self-hosted server login, sync, and streaming quality"),
-    SPOTIFY("Spotify", "Account login, setup guide, and audio quality")
+    SPOTIFY("Spotify", "Account login, setup guide, and audio quality"),
+    YTMUSIC("YouTube Music", "InnerTube login, cookies, and endpoint settings")
 }
 
 enum class PlexStreamCacheLimit(val displayName: String, val maxBytes: Long) {
@@ -309,6 +310,7 @@ data class CadenceSettings(
     val defaultLibraryTab: DefaultLibraryTab = DefaultLibraryTab.HOME,
     val localMusicEnabled: Boolean = true,
     val spotifyEnabled: Boolean = false,
+    val ytMusicEnabled: Boolean = false,
     val plexEnabled: Boolean = false,
     val subsonicEnabled: Boolean = false,
     val gaplessPlaybackEnabled: Boolean = true,
@@ -369,6 +371,7 @@ class CadencePreferences(private val context: Context) {
         val RECENTLY_PLAYED_IDS = stringPreferencesKey("recently_played_ids")
         val LOCAL_MUSIC_ENABLED = booleanPreferencesKey("local_music_enabled")
         val SPOTIFY_ENABLED = booleanPreferencesKey("spotify_enabled")
+        val YTMUSIC_ENABLED = booleanPreferencesKey("ytmusic_enabled")
         val PLEX_ENABLED = booleanPreferencesKey("plex_enabled")
         val SUBSONIC_ENABLED = booleanPreferencesKey("subsonic_enabled")
         val GAPLESS_PLAYBACK_ENABLED = booleanPreferencesKey("gapless_playback_enabled")
@@ -434,7 +437,8 @@ class CadencePreferences(private val context: Context) {
             albumSortOrder = albumSortOrder,
             defaultLibraryTab = defaultLibraryTab,
             localMusicEnabled = prefs[Keys.LOCAL_MUSIC_ENABLED] ?: true,
-            spotifyEnabled = prefs[Keys.SPOTIFY_ENABLED] ?: false,
+            spotifyEnabled = (prefs[Keys.SPOTIFY_ENABLED] ?: false),
+            ytMusicEnabled = (prefs[Keys.YTMUSIC_ENABLED] ?: false) && !(prefs[Keys.SPOTIFY_ENABLED] ?: false),
             plexEnabled = prefs[Keys.PLEX_ENABLED] ?: false,
             subsonicEnabled = prefs[Keys.SUBSONIC_ENABLED] ?: false,
             gaplessPlaybackEnabled = prefs[Keys.GAPLESS_PLAYBACK_ENABLED] ?: true,
@@ -590,6 +594,18 @@ class CadencePreferences(private val context: Context) {
     suspend fun setSpotifyEnabled(enabled: Boolean) {
         context.cadenceDataStore.edit { prefs ->
             prefs[Keys.SPOTIFY_ENABLED] = enabled
+            if (enabled) {
+                prefs[Keys.YTMUSIC_ENABLED] = false
+            }
+        }
+    }
+
+    suspend fun setYtMusicEnabled(enabled: Boolean) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.YTMUSIC_ENABLED] = enabled
+            if (enabled) {
+                prefs[Keys.SPOTIFY_ENABLED] = false
+            }
         }
     }
 

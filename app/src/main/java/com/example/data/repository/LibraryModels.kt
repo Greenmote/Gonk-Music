@@ -14,6 +14,7 @@ enum class LibraryTab {
     ALBUMS,
     SONGS,
     PLAYLISTS,
+    PODCASTS,
     GENRES,
     FAVORITES
 }

@@ -242,15 +242,18 @@ internal fun WmpAeroVisualizerPane(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Automatically request output-mix Visualizer permission once when playing a Spotify track here
-    LaunchedEffect(track.isSpotifyTrack, isPlaying, hasAudioCapturePermission, isLifecycleStarted) {
-        if (isLifecycleStarted && track.isSpotifyTrack && isPlaying && !hasAudioCapturePermission && !hasAutoPromptedSpotifyAudio) {
+    val usesExternalAudio = track.isSpotifyTrack || track.isYtMusicTrack
+
+    // Automatically request output-mix Visualizer permission once when playing WebView audio (Spotify or YouTube Music)
+    LaunchedEffect(usesExternalAudio, isPlaying, hasAudioCapturePermission, isLifecycleStarted) {
+        if (isLifecycleStarted && usesExternalAudio && isPlaying && !hasAudioCapturePermission && !hasAutoPromptedSpotifyAudio) {
             hasAutoPromptedSpotifyAudio = true
             visualizerPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    // Register ExoPlayer PCM FFT consumer ONLY while visible in foreground and playing non-Spotify audio
+    // Register ExoPlayer PCM FFT consumer while visible in foreground for non-Spotify tracks
+    // (covers local, Plex, Subsonic, and offline-downloaded YouTube Music tracks).
     DisposableEffect(track.isSpotifyTrack, isPlaying, isLifecycleStarted) {
         val needsExoPcm = isLifecycleStarted && isPlaying && !track.isSpotifyTrack
         if (needsExoPcm) {
@@ -263,9 +266,9 @@ internal fun WmpAeroVisualizerPane(
         }
     }
 
-    // Attach Android Visualizer(0) ONLY while visible in foreground and playing Spotify audio
-    DisposableEffect(track.isSpotifyTrack, isPlaying, hasAudioCapturePermission, isLifecycleStarted) {
-        if (isLifecycleStarted && track.isSpotifyTrack && isPlaying && hasAudioCapturePermission) {
+    // Attach Android Visualizer(0) ONLY while visible in foreground and playing Spotify or YouTube Music audio
+    DisposableEffect(usesExternalAudio, isPlaying, hasAudioCapturePermission, isLifecycleStarted) {
+        if (isLifecycleStarted && usesExternalAudio && isPlaying && hasAudioCapturePermission) {
             systemCapture.start()
         } else {
             systemCapture.stop()
@@ -375,8 +378,8 @@ internal fun WmpAeroVisualizerPane(
                 )
             }
 
-            // Subtle Aero pill to grant Visualizer output-mix audio access for Spotify tracks if declined
-            if (track.isSpotifyTrack && !hasAudioCapturePermission) {
+            // Subtle Aero pill to grant Visualizer output-mix audio access for WebView tracks if declined
+            if (usesExternalAudio && !hasAudioCapturePermission) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -399,7 +402,7 @@ internal fun WmpAeroVisualizerPane(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Enable live Spotify audio",
+                        text = if (track.isYtMusicTrack) "Enable live YouTube Music audio" else "Enable live Spotify audio",
                         fontFamily = OpenSansFamily,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,

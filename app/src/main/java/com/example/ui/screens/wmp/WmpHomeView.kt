@@ -349,7 +349,7 @@ internal fun WmpHomeView(
                                     WmpWin7ExplorerItemSurface(
                                         selected = isCurrent,
                                         onClick = { onPlayTracks(libraryState.recentlyPlayedTracks, entry.recentTrackIndex, false) },
-                                        onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                                        onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                                         modifier = Modifier.width(132.dp)
                                     ) {
                                         Column(
@@ -579,7 +579,7 @@ internal fun WmpHomeView(
                                 imageLoader = imageLoader,
                                 showArt = true,
                                 onClick = { onPlayTracks(randomPicks.rediscoverTracks, idx, false) },
-                                onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                                onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                                 onToggleFavorite = { onToggleFavorite(track) }
                             )
                         }

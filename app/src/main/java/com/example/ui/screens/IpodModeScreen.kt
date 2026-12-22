@@ -48,6 +48,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Favorite
@@ -67,10 +69,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,9 +85,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,11 +115,15 @@ import com.example.subsonic.SubsonicAudioQuality
 import com.example.subsonic.SubsonicUiState
 import com.example.ui.CadenceLibraryState
 import com.example.ui.components.CadenceArtwork
+import com.example.ui.components.CadenceCastButton
 import com.example.ui.components.IpodPlexDownloadProgressStrip
 import com.example.ui.components.SyncedLyricsPane
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.InstrumentSansFamily
 import com.example.ui.theme.SplineSansMonoFamily
+import com.example.ytmusic.YtMusicDiscoveryActions
+import com.example.ytmusic.YtMusicShelfItem
+import com.example.ytmusic.YtMusicUiState
 import kotlinx.coroutines.delay
 
 private sealed interface IpodPage {
@@ -125,6 +136,19 @@ private sealed interface IpodPage {
     data object SpotifyArtist : IpodPage
     data object SpotifyArtistDiscography : IpodPage
     data object SpotifyAlbum : IpodPage
+    data object YtMusicMenu : IpodPage
+    data object YtMusicHome : IpodPage
+    data object YtMusicSearch : IpodPage
+    data class YtMusicShelfItems(val shelfIndex: Int, val title: String) : IpodPage
+    data object YtMusicLibrary : IpodPage
+    data object YtMusicLikedSongs : IpodPage
+    data object YtMusicPlaylists : IpodPage
+    data object YtMusicAlbums : IpodPage
+    data object YtMusicArtists : IpodPage
+    data object YtMusicPodcasts : IpodPage
+    data object YtMusicArtistDetail : IpodPage
+    data object YtMusicAlbumDetail : IpodPage
+    data object YtMusicPlaylistDetail : IpodPage
     data object CoverFlow : IpodPage
     data object Artists : IpodPage
     data class ArtistAlbums(val artistName: String) : IpodPage
@@ -142,6 +166,7 @@ private sealed interface IpodPage {
     data object SettingsPlex : IpodPage
     data object SettingsSubsonic : IpodPage
     data object SettingsSpotify : IpodPage
+    data object SettingsYtMusic : IpodPage
     data object InterfacePicker : IpodPage
     data object ChassisColorPicker : IpodPage
     data object SpotifyQualityPicker : IpodPage
@@ -194,6 +219,8 @@ fun IpodModeScreen(
     spotifyConnected: Boolean = false,
     spotifyState: SpotifyUiState = SpotifyUiState(),
     spotifyActions: SpotifyDiscoveryActions = SpotifyDiscoveryActions(),
+    ytMusicState: YtMusicUiState = YtMusicUiState(),
+    ytMusicActions: YtMusicDiscoveryActions = YtMusicDiscoveryActions(),
     plexState: PlexUiState = PlexUiState(),
     plexConnected: Boolean = false,
     plexServerName: String = "",
@@ -202,6 +229,9 @@ fun IpodModeScreen(
     onRetryLyrics: () -> Unit = {},
     onToggleLocalMusic: (Boolean) -> Unit = {},
     onToggleSpotify: (Boolean) -> Unit = {},
+    onToggleYtMusic: (Boolean) -> Unit = {},
+    onOpenYtMusicSetup: () -> Unit = {},
+    onDisconnectYtMusic: () -> Unit = {},
     onTogglePlex: (Boolean) -> Unit = {},
     onToggleSubsonic: (Boolean) -> Unit = {},
     onToggleGaplessPlayback: (Boolean) -> Unit = {},
@@ -241,7 +271,10 @@ fun IpodModeScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val isSpotifyActive = !libraryState.isOffline && libraryState.settings.spotifyEnabled && spotifyConnected
+    val isYtMusicActive = libraryState.settings.ytMusicEnabled && !libraryState.settings.spotifyEnabled
     val pageStack = remember { mutableStateListOf<IpodPage>(IpodPage.Home) }
     val selectedIndexStack = remember { mutableStateListOf(0) }
     // Keeps each page's last highlighted row AND exact scroll position across push/pop transitions
@@ -250,6 +283,7 @@ fun IpodModeScreen(
     // +1 = push forward (slide in from right), -1 = pop back (slide in from left)
     var navDirection by remember { mutableIntStateOf(1) }
     var spotifySearchQuery by remember { mutableStateOf("") }
+    var ytMusicSearchQuery by remember { mutableStateOf("") }
     var spotifyArtistShowAllPopular by remember { mutableStateOf(false) }
     LaunchedEffect(spotifyState.selectedArtist?.id) {
         spotifyArtistShowAllPopular = false
@@ -284,6 +318,8 @@ fun IpodModeScreen(
     val currentSelection = selectedIndexStack.lastOrNull() ?: 0
 
     fun pushPage(page: IpodPage) {
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
         if (nowPlayingDisplayMode == 2) nowPlayingDisplayMode = 0
         if (page == IpodPage.CoverFlow) {
             coverFlowFlipped = false
@@ -302,6 +338,8 @@ fun IpodModeScreen(
     }
 
     fun popPage() {
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
         if (currentPage == IpodPage.NowPlaying && nowPlayingDisplayMode != 0) {
             nowPlayingDisplayMode = 0
             return
@@ -358,6 +396,21 @@ fun IpodModeScreen(
                     }
                 )
             }
+            if (isYtMusicActive) {
+                add(
+                    IpodMenuEntry("ytmusic_home", "Recommendations") {
+                        if (ytMusicState.homeFeed.isEmpty && !ytMusicState.homeFeed.isLoading) {
+                            ytMusicActions.onRefreshHome()
+                        }
+                        pushPage(IpodPage.YtMusicHome)
+                    }
+                )
+                add(
+                    IpodMenuEntry("ytmusic_search", "Search") {
+                        pushPage(IpodPage.YtMusicSearch)
+                    }
+                )
+            }
             add(IpodMenuEntry("cover_flow", "Cover Flow", trailingValue = "${libraryState.albums.size}") { pushPage(IpodPage.CoverFlow) })
             add(IpodMenuEntry("artists", "Artists", trailingValue = "${libraryState.artists.size}") { pushPage(IpodPage.Artists) })
             add(IpodMenuEntry("albums", "Albums", trailingValue = "${libraryState.albums.size}") { pushPage(IpodPage.Albums) })
@@ -370,6 +423,29 @@ fun IpodModeScreen(
                         trailingValue = "${spotifyState.playlists.size}"
                     ) {
                         pushPage(IpodPage.SpotifyPlaylists)
+                    }
+                )
+            } else if (isYtMusicActive && ytMusicState.session.isAuthenticated) {
+                add(
+                    IpodMenuEntry(
+                        id = "ytm_playlists",
+                        label = "Playlists",
+                        trailingValue = "${ytMusicState.library.playlists.size}"
+                    ) {
+                        if (!ytMusicState.library.hasLoaded && !ytMusicState.library.isLoading) {
+                            ytMusicActions.onRefreshLibrary()
+                        }
+                        pushPage(IpodPage.YtMusicPlaylists)
+                    }
+                )
+            }
+            if (isYtMusicActive) {
+                add(
+                    IpodMenuEntry("ytmusic_podcasts_top", "Podcasts") {
+                        if (ytMusicState.library.podcastShelves.isEmpty() && !ytMusicState.library.isLoadingPodcasts) {
+                            ytMusicActions.onRefreshPodcasts()
+                        }
+                        pushPage(IpodPage.YtMusicPodcasts)
                     }
                 )
             }
@@ -949,7 +1025,7 @@ fun IpodModeScreen(
                     )
                 }
                 artist?.albums?.forEach { album ->
-                    val hasPlex = album.tracks.any { it.isPlexTrack }
+                    val hasPlex = album.tracks.any { it.isPlexTrack || it.isYtMusicTrack }
                     add(
                         IpodMenuEntry(
                             id = "album_${album.key}",
@@ -967,7 +1043,7 @@ fun IpodModeScreen(
             }
         }
         IpodPage.Albums -> libraryState.albums.map { album ->
-            val hasPlex = album.tracks.any { it.isPlexTrack }
+            val hasPlex = album.tracks.any { it.isPlexTrack || it.isYtMusicTrack }
             IpodMenuEntry(
                 id = "album_${album.key}",
                 label = album.name,
@@ -999,7 +1075,7 @@ fun IpodModeScreen(
                     showArtwork = true,
                     trailingValue = formatDuration(track.durationMs),
                     showChevron = false,
-                    onLongSelect = if (track.isPlexTrack) ({ onLongPressTrack(track) }) else null
+                    onLongSelect = if (track.isPlexTrack || track.isYtMusicTrack) ({ onLongPressTrack(track) }) else null
                 ) {
                     onPlayTracks(album.tracks, idx, false)
                     pushPage(IpodPage.NowPlaying)
@@ -1015,7 +1091,7 @@ fun IpodModeScreen(
                 showArtwork = true,
                 trailingValue = formatDuration(track.durationMs),
                 showChevron = false,
-                onLongSelect = if (track.isPlexTrack) ({ onLongPressTrack(track) }) else null
+                onLongSelect = if (track.isPlexTrack || track.isYtMusicTrack) ({ onLongPressTrack(track) }) else null
             ) {
                 onPlayTracks(libraryState.tracks, idx, false)
                 pushPage(IpodPage.NowPlaying)
@@ -1041,7 +1117,7 @@ fun IpodModeScreen(
                     showArtwork = true,
                     trailingValue = formatDuration(track.durationMs),
                     showChevron = false,
-                    onLongSelect = if (track.isPlexTrack) ({ onLongPressTrack(track) }) else null
+                    onLongSelect = if (track.isPlexTrack || track.isYtMusicTrack) ({ onLongPressTrack(track) }) else null
                 ) {
                     onPlayTracks(favoriteTracks, idx, false)
                     pushPage(IpodPage.NowPlaying)
@@ -1059,7 +1135,7 @@ fun IpodModeScreen(
                     showArtwork = true,
                     trailingValue = formatDuration(track.durationMs),
                     showChevron = false,
-                    onLongSelect = if (track.isPlexTrack) ({ onLongPressTrack(track) }) else null
+                    onLongSelect = if (track.isPlexTrack || track.isYtMusicTrack) ({ onLongPressTrack(track) }) else null
                 ) {
                     onPlayTracks(genre.tracks, idx, false)
                     pushPage(IpodPage.NowPlaying)
@@ -1108,6 +1184,17 @@ fun IpodModeScreen(
                 trailingValue = if (spotifyConnected) "Connected" else if (libraryState.settings.spotifyEnabled) "Connect" else "Off",
                 showChevron = true,
                 onSelect = { pushPage(IpodPage.SettingsSpotify) }
+            ),
+            IpodMenuEntry(
+                id = "cat_ytmusic",
+                label = "YouTube Music",
+                trailingValue = when {
+                    libraryState.settings.ytMusicEnabled && ytMusicState.session.isAuthenticated -> "Signed In"
+                    libraryState.settings.ytMusicEnabled -> "On"
+                    else -> "Off"
+                },
+                showChevron = true,
+                onSelect = { pushPage(IpodPage.SettingsYtMusic) }
             )
         )
         IpodPage.SettingsAppearance -> listOf(
@@ -1433,6 +1520,367 @@ fun IpodModeScreen(
                 onSelect = onOpenSpotifySetupGuide
             )
         )
+        IpodPage.SettingsYtMusic -> buildList {
+            add(
+                IpodMenuEntry(
+                    id = "ytmusic_toggle",
+                    label = "YouTube Music",
+                    trailingValue = if (libraryState.settings.ytMusicEnabled) "On" else "Off",
+                    showChevron = false,
+                    onSelect = { onToggleYtMusic(!libraryState.settings.ytMusicEnabled) }
+                )
+            )
+            add(
+                IpodMenuEntry(
+                    id = "ytmusic_setup",
+                    label = "Setup & Sign In",
+                    trailingValue = if (ytMusicState.session.isAuthenticated) "Signed In" else "Configure",
+                    showChevron = true,
+                    onSelect = onOpenYtMusicSetup
+                )
+            )
+            if (ytMusicState.session.isAuthenticated) {
+                add(
+                    IpodMenuEntry(
+                        id = "ytmusic_signout",
+                        label = "Sign Out",
+                        trailingValue = "Clear",
+                        showChevron = false,
+                        onSelect = onDisconnectYtMusic
+                    )
+                )
+            }
+        }
+        IpodPage.YtMusicMenu -> listOf(
+            IpodMenuEntry("ytm_home", "Home", showChevron = true) {
+                if (ytMusicState.homeFeed.isEmpty && !ytMusicState.homeFeed.isLoading) {
+                    ytMusicActions.onRefreshHome()
+                }
+                pushPage(IpodPage.YtMusicHome)
+            },
+            IpodMenuEntry("ytm_search", "Search", showChevron = true) {
+                pushPage(IpodPage.YtMusicSearch)
+            },
+            IpodMenuEntry("ytm_library", "Library", showChevron = true) {
+                if (ytMusicState.session.isAuthenticated && !ytMusicState.library.hasLoaded && !ytMusicState.library.isLoading) {
+                    ytMusicActions.onRefreshLibrary()
+                }
+                pushPage(IpodPage.YtMusicLibrary)
+            },
+            IpodMenuEntry("ytm_refresh", "Refresh Home", showChevron = false) {
+                ytMusicActions.onRefreshHome()
+            }
+        )
+        IpodPage.YtMusicSearch -> {
+            val suggestionEntries = ytMusicState.searchSuggestions.take(8).mapIndexed { idx, suggestion ->
+                IpodMenuEntry(
+                    id = "ytm_sug_$idx",
+                    label = suggestion,
+                    subtitle = "Suggestion",
+                    showChevron = true,
+                    onSelect = {
+                        keyboardController?.hide()
+                        focusManager.clearFocus(force = true)
+                        ytMusicActions.onSubmitSearch(suggestion)
+                    }
+                )
+            }
+            val resultEntries = ytMusicState.searchResults.items.map { item ->
+                when (item) {
+                    is YtMusicShelfItem.Track -> IpodMenuEntry(
+                        item.id, item.title, subtitle = item.subtitle,
+                        artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = false
+                    ) {
+                        ytMusicActions.onPlayTrack(item.track, null)
+                        pushPage(IpodPage.NowPlaying)
+                    }
+                    is YtMusicShelfItem.Album -> IpodMenuEntry(
+                        item.id, item.title, subtitle = item.subtitle,
+                        artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = true
+                    ) {
+                        ytMusicActions.onOpenAlbum(item.album.browseId)
+                        pushPage(IpodPage.YtMusicAlbumDetail)
+                    }
+                    is YtMusicShelfItem.Artist -> IpodMenuEntry(
+                        item.id, item.title, subtitle = item.subtitle,
+                        artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = true
+                    ) {
+                        ytMusicActions.onOpenArtist(item.artist.browseId)
+                        pushPage(IpodPage.YtMusicArtistDetail)
+                    }
+                    is YtMusicShelfItem.Playlist -> IpodMenuEntry(
+                        item.id, item.title, subtitle = item.subtitle,
+                        artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = true
+                    ) {
+                        ytMusicActions.onOpenPlaylist(item.playlist.playlistId)
+                        pushPage(IpodPage.YtMusicPlaylistDetail)
+                    }
+                }
+            }
+            suggestionEntries + resultEntries
+        }
+        IpodPage.YtMusicHome -> when {
+            ytMusicState.homeFeed.isLoading && ytMusicState.homeFeed.isEmpty -> listOf(
+                IpodMenuEntry("ytm_loading", "Loading…", showChevron = false) {}
+            )
+            ytMusicState.homeFeed.errorMessage != null && ytMusicState.homeFeed.isEmpty -> listOf(
+                IpodMenuEntry("ytm_error", "Retry", subtitle = ytMusicState.homeFeed.errorMessage, showChevron = false) {
+                    ytMusicActions.onRefreshHome()
+                }
+            )
+            else -> ytMusicState.homeFeed.shelves.mapIndexed { idx, shelf ->
+                IpodMenuEntry(
+                    id = "ytm_shelf_$idx",
+                    label = shelf.title,
+                    artworkUrl = shelf.items.firstNotNullOfOrNull { it.thumbnailUrl },
+                    showArtwork = true,
+                    trailingValue = "${shelf.items.size}",
+                    showChevron = true,
+                    onSelect = { pushPage(IpodPage.YtMusicShelfItems(idx, shelf.title)) }
+                )
+            }
+        }
+        is IpodPage.YtMusicShelfItems -> {
+            val shelf = ytMusicState.homeFeed.shelves.getOrNull(page.shelfIndex)
+            shelf?.items.orEmpty().map { item ->
+                when (item) {
+                    is YtMusicShelfItem.Track -> IpodMenuEntry(
+                        item.id, item.title, subtitle = item.subtitle,
+                        artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = false
+                    ) {
+                        ytMusicActions.onPlayTrack(item.track, null)
+                        pushPage(IpodPage.NowPlaying)
+                    }
+                    is YtMusicShelfItem.Album -> IpodMenuEntry(
+                        item.id, item.title, subtitle = item.subtitle,
+                        artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = true
+                    ) {
+                        ytMusicActions.onOpenAlbum(item.album.browseId)
+                        pushPage(IpodPage.YtMusicAlbumDetail)
+                    }
+                    is YtMusicShelfItem.Artist -> IpodMenuEntry(
+                        item.id, item.title, subtitle = item.subtitle,
+                        artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = true
+                    ) {
+                        ytMusicActions.onOpenArtist(item.artist.browseId)
+                        pushPage(IpodPage.YtMusicArtistDetail)
+                    }
+                    is YtMusicShelfItem.Playlist -> IpodMenuEntry(
+                        item.id, item.title, subtitle = item.subtitle,
+                        artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = true
+                    ) {
+                        ytMusicActions.onOpenPlaylist(item.playlist.playlistId)
+                        pushPage(IpodPage.YtMusicPlaylistDetail)
+                    }
+                }
+            }.ifEmpty { listOf(IpodMenuEntry("ytm_empty", "No items", showChevron = false) {}) }
+        }
+        IpodPage.YtMusicLibrary -> if (!ytMusicState.session.isAuthenticated) {
+            listOf(
+                IpodMenuEntry("ytm_signin", "Sign In to YouTube Music", showChevron = true) {
+                    onOpenYtMusicSetup()
+                }
+            )
+        } else {
+            listOf(
+                IpodMenuEntry("ytm_liked", "Liked Songs", trailingValue = "${ytMusicState.library.likedSongs.size}") {
+                    pushPage(IpodPage.YtMusicLikedSongs)
+                },
+                IpodMenuEntry("ytm_playlists", "Playlists", trailingValue = "${ytMusicState.library.playlists.size}") {
+                    pushPage(IpodPage.YtMusicPlaylists)
+                },
+                IpodMenuEntry("ytm_albums", "Albums", trailingValue = "${ytMusicState.library.albums.size}") {
+                    pushPage(IpodPage.YtMusicAlbums)
+                },
+                IpodMenuEntry("ytm_artists", "Artists", trailingValue = "${ytMusicState.library.artists.size}") {
+                    pushPage(IpodPage.YtMusicArtists)
+                },
+                IpodMenuEntry("ytm_podcasts", "Podcasts") {
+                    if (ytMusicState.library.podcastShelves.isEmpty() && !ytMusicState.library.isLoadingPodcasts) {
+                        ytMusicActions.onRefreshPodcasts()
+                    }
+                    pushPage(IpodPage.YtMusicPodcasts)
+                }
+            )
+        }
+        IpodPage.YtMusicLikedSongs -> ytMusicState.library.likedSongs.mapIndexed { idx, track ->
+            IpodMenuEntry(
+                "ytm_liked_$idx", track.title, subtitle = track.artistDisplay,
+                artworkUrl = track.bestThumbnailUrl, showArtwork = true, showChevron = false
+            ) {
+                ytMusicActions.onPlayTracks(ytMusicState.library.likedSongs, idx, false)
+                pushPage(IpodPage.NowPlaying)
+            }
+        }.ifEmpty { listOf(IpodMenuEntry("ytm_liked_empty", "No liked songs", showChevron = false) {}) }
+        IpodPage.YtMusicPlaylists -> ytMusicState.library.playlists.map { pl ->
+            IpodMenuEntry(
+                "ytm_pl_${pl.playlistId}", pl.title, subtitle = pl.author,
+                artworkUrl = pl.bestThumbnailUrl, showArtwork = true, showChevron = true
+            ) {
+                ytMusicActions.onOpenPlaylist(pl.playlistId)
+                pushPage(IpodPage.YtMusicPlaylistDetail)
+            }
+        }.ifEmpty { listOf(IpodMenuEntry("ytm_pl_empty", "No playlists", showChevron = false) {}) }
+        IpodPage.YtMusicAlbums -> ytMusicState.library.albums.map { album ->
+            IpodMenuEntry(
+                "ytm_alb_${album.browseId}", album.title, subtitle = album.artistDisplay,
+                artworkUrl = album.bestThumbnailUrl, showArtwork = true, showChevron = true
+            ) {
+                ytMusicActions.onOpenAlbum(album.browseId)
+                pushPage(IpodPage.YtMusicAlbumDetail)
+            }
+        }.ifEmpty { listOf(IpodMenuEntry("ytm_alb_empty", "No albums", showChevron = false) {}) }
+        IpodPage.YtMusicArtists -> ytMusicState.library.artists.map { artist ->
+            IpodMenuEntry(
+                "ytm_art_${artist.browseId}", artist.name,
+                artworkUrl = artist.bestThumbnailUrl, showArtwork = true, showChevron = true
+            ) {
+                ytMusicActions.onOpenArtist(artist.browseId)
+                pushPage(IpodPage.YtMusicArtistDetail)
+            }
+        }.ifEmpty { listOf(IpodMenuEntry("ytm_art_empty", "No artists", showChevron = false) {}) }
+        IpodPage.YtMusicPodcasts -> {
+            val podItems = ytMusicState.library.podcastShelves.flatMap { it.items }
+            when {
+                ytMusicState.library.isLoadingPodcasts && podItems.isEmpty() -> listOf(
+                    IpodMenuEntry("ytm_pod_load", "Loading podcasts…", showChevron = false) {}
+                )
+                podItems.isEmpty() -> listOf(
+                    IpodMenuEntry(
+                        "ytm_pod_empty",
+                        if (ytMusicState.session.isAuthenticated) "No followed podcasts" else "Sign in for podcasts",
+                        showChevron = false
+                    ) {
+                        ytMusicActions.onRefreshPodcasts()
+                    }
+                )
+                else -> podItems.map { item ->
+                    when (item) {
+                        is YtMusicShelfItem.Track -> IpodMenuEntry(
+                            "pod_${item.id}", item.title, subtitle = item.subtitle,
+                            artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = false
+                        ) {
+                            ytMusicActions.onPlayTrack(item.track, null)
+                            pushPage(IpodPage.NowPlaying)
+                        }
+                        is YtMusicShelfItem.Playlist -> IpodMenuEntry(
+                            "pod_${item.id}", item.title, subtitle = item.subtitle,
+                            artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = true
+                        ) {
+                            ytMusicActions.onOpenPlaylist(item.playlist.playlistId)
+                            pushPage(IpodPage.YtMusicPlaylistDetail)
+                        }
+                        is YtMusicShelfItem.Album -> IpodMenuEntry(
+                            "pod_${item.id}", item.title, subtitle = item.subtitle,
+                            artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = true
+                        ) {
+                            ytMusicActions.onOpenAlbum(item.album.browseId)
+                            pushPage(IpodPage.YtMusicAlbumDetail)
+                        }
+                        is YtMusicShelfItem.Artist -> IpodMenuEntry(
+                            "pod_${item.id}", item.title, subtitle = item.subtitle,
+                            artworkUrl = item.thumbnailUrl, showArtwork = true, showChevron = true
+                        ) {
+                            ytMusicActions.onOpenArtist(item.artist.browseId)
+                            pushPage(IpodPage.YtMusicArtistDetail)
+                        }
+                    }
+                }
+            }
+        }
+        IpodPage.YtMusicArtistDetail -> when {
+            ytMusicState.isLoadingDetail -> listOf(IpodMenuEntry("ytm_det_load", "Loading…", showChevron = false) {})
+            ytMusicState.selectedArtist == null -> listOf(IpodMenuEntry("ytm_det_err", ytMusicState.detailError ?: "Unavailable", showChevron = false) {})
+            else -> buildList {
+                val artist = ytMusicState.selectedArtist
+                val topFive = artist.topSongs.take(5)
+                if (artist.topSongs.isNotEmpty()) {
+                    add(IpodMenuEntry("ytm_art_shuffle", "Shuffle Top Songs", showChevron = false) {
+                        ytMusicActions.onPlayTracks(artist.topSongs, 0, true)
+                        pushPage(IpodPage.NowPlaying)
+                    })
+                }
+                topFive.forEachIndexed { idx, track ->
+                    add(IpodMenuEntry(
+                        "ytm_at_$idx", track.title, subtitle = "Top Song",
+                        artworkUrl = track.bestThumbnailUrl, showArtwork = true, showChevron = false
+                    ) {
+                        ytMusicActions.onPlayTracks(topFive, idx, false)
+                        pushPage(IpodPage.NowPlaying)
+                    })
+                }
+                artist.albums.forEach { album ->
+                    add(IpodMenuEntry(
+                        "ytm_aa_${album.browseId}", album.title, subtitle = album.year ?: "Album",
+                        artworkUrl = album.bestThumbnailUrl, showArtwork = true, showChevron = true
+                    ) {
+                        ytMusicActions.onOpenAlbum(album.browseId)
+                        pushPage(IpodPage.YtMusicAlbumDetail)
+                    })
+                }
+                artist.singles.forEach { single ->
+                    add(IpodMenuEntry(
+                        "ytm_as_${single.browseId}", single.title, subtitle = single.year ?: "Single / EP",
+                        artworkUrl = single.bestThumbnailUrl, showArtwork = true, showChevron = true
+                    ) {
+                        ytMusicActions.onOpenAlbum(single.browseId)
+                        pushPage(IpodPage.YtMusicAlbumDetail)
+                    })
+                }
+                artist.relatedArtists.forEach { rel ->
+                    add(IpodMenuEntry(
+                        "ytm_ar_${rel.browseId}", rel.name, subtitle = "Related Artist",
+                        artworkUrl = rel.bestThumbnailUrl, showArtwork = true, showChevron = true
+                    ) {
+                        ytMusicActions.onOpenArtist(rel.browseId)
+                        pushPage(IpodPage.YtMusicArtistDetail)
+                    })
+                }
+            }
+        }
+        IpodPage.YtMusicAlbumDetail -> when {
+            ytMusicState.isLoadingDetail -> listOf(IpodMenuEntry("ytm_det_load", "Loading…", showChevron = false) {})
+            ytMusicState.selectedAlbum == null -> listOf(IpodMenuEntry("ytm_det_err", ytMusicState.detailError ?: "Unavailable", showChevron = false) {})
+            else -> buildList {
+                val album = ytMusicState.selectedAlbum
+                if (ytMusicState.session.isAuthenticated && !album.audioPlaylistId.isNullOrBlank()) {
+                    val isSaved = ytMusicState.library.albums.any { it.browseId == album.browseId }
+                    add(
+                        IpodMenuEntry(
+                            id = "ytm_alb_save_toggle",
+                            label = if (isSaved) "Remove from YTM Library" else "Add to YTM Library",
+                            showChevron = false,
+                            onSelect = { ytMusicActions.onToggleSaveAlbum(album) }
+                        )
+                    )
+                }
+                album.tracks.forEachIndexed { idx, track ->
+                    add(
+                        IpodMenuEntry(
+                            "ytm_albt_$idx", track.title, subtitle = track.durationText,
+                            artworkUrl = track.bestThumbnailUrl ?: album.bestThumbnailUrl, showArtwork = true, showChevron = false
+                        ) {
+                            ytMusicActions.onPlayTracks(album.tracks, idx, false)
+                            pushPage(IpodPage.NowPlaying)
+                        }
+                    )
+                }
+            }
+        }
+        IpodPage.YtMusicPlaylistDetail -> when {
+            ytMusicState.isLoadingDetail -> listOf(IpodMenuEntry("ytm_det_load", "Loading…", showChevron = false) {})
+            ytMusicState.selectedPlaylist == null -> listOf(IpodMenuEntry("ytm_det_err", ytMusicState.detailError ?: "Unavailable", showChevron = false) {})
+            else -> ytMusicState.selectedPlaylist.tracks.mapIndexed { idx, track ->
+                IpodMenuEntry(
+                    "ytm_plt_$idx", track.title, subtitle = track.artistDisplay,
+                    artworkUrl = track.bestThumbnailUrl ?: ytMusicState.selectedPlaylist.bestThumbnailUrl,
+                    showArtwork = true, showChevron = false
+                ) {
+                    ytMusicActions.onPlayTracks(ytMusicState.selectedPlaylist.tracks, idx, false)
+                    pushPage(IpodPage.NowPlaying)
+                }
+            }
+        }
         IpodPage.InterfacePicker -> AppInterfaceMode.entries.map { mode ->
             IpodMenuEntry(
                 id = "interface_${mode.name.lowercase()}",
@@ -1602,6 +2050,7 @@ fun IpodModeScreen(
         libraryState.settings.albumSortOrder,
         libraryState.settings.localMusicEnabled,
         libraryState.settings.spotifyEnabled,
+        libraryState.settings.ytMusicEnabled,
         libraryState.settings.plexEnabled,
         libraryState.settings.subsonicEnabled,
         libraryState.settings.gaplessPlaybackEnabled,
@@ -1613,6 +2062,7 @@ fun IpodModeScreen(
         libraryState.settings.plexSaveOfflineLocally,
         libraryState.settings.plexOfflineFolderUri,
         spotifyConnected,
+        ytMusicState,
         plexState,
         plexConnected,
         plexServerName,
@@ -1639,6 +2089,19 @@ fun IpodModeScreen(
         IpodPage.SpotifyArtist -> spotifyState.selectedArtist?.name ?: "Artist"
         IpodPage.SpotifyArtistDiscography -> "Discography"
         IpodPage.SpotifyAlbum -> spotifyState.selectedAlbum?.name ?: "Album"
+        IpodPage.YtMusicMenu -> "Recommendations"
+        IpodPage.YtMusicHome -> "Recommendations"
+        IpodPage.YtMusicSearch -> "Search YTM"
+        is IpodPage.YtMusicShelfItems -> page.title
+        IpodPage.YtMusicLibrary -> "YTM Library"
+        IpodPage.YtMusicLikedSongs -> "Liked Songs"
+        IpodPage.YtMusicPlaylists -> "Playlists"
+        IpodPage.YtMusicAlbums -> "Albums"
+        IpodPage.YtMusicArtists -> "Artists"
+        IpodPage.YtMusicPodcasts -> "Podcasts"
+        IpodPage.YtMusicArtistDetail -> ytMusicState.selectedArtist?.name ?: "Artist"
+        IpodPage.YtMusicAlbumDetail -> ytMusicState.selectedAlbum?.title ?: "Album"
+        IpodPage.YtMusicPlaylistDetail -> ytMusicState.selectedPlaylist?.title ?: "Playlist"
         IpodPage.CoverFlow -> "Cover Flow"
         IpodPage.Artists -> "Artists"
         is IpodPage.ArtistAlbums -> page.artistName
@@ -1656,6 +2119,7 @@ fun IpodModeScreen(
         IpodPage.SettingsPlex -> "Plex"
         IpodPage.SettingsSubsonic -> "Subsonic"
         IpodPage.SettingsSpotify -> "Spotify"
+        IpodPage.SettingsYtMusic -> "YouTube Music"
         IpodPage.InterfacePicker -> "Interface"
         IpodPage.ChassisColorPicker -> "Chassis Color"
         IpodPage.SpotifyQualityPicker -> "Spotify Quality"
@@ -1801,6 +2265,12 @@ fun IpodModeScreen(
                     spotifySearchQuery = q
                     spotifyActions.onSearchCatalog(q)
                 },
+                ytMusicState = ytMusicState,
+                ytMusicSearchQuery = ytMusicSearchQuery,
+                onYtMusicSearchQueryChange = { q ->
+                    ytMusicSearchQuery = q
+                    ytMusicActions.onSearchQueryChange(q)
+                },
                 menuItemsForPage = { page ->
                     if (page == currentPage) menuItems else menuItemsForPage(page)
                 },
@@ -1929,6 +2399,9 @@ private fun IpodLcdBezel(
     spotifyState: SpotifyUiState,
     spotifySearchQuery: String,
     onSpotifySearchQueryChange: (String) -> Unit,
+    ytMusicState: YtMusicUiState = YtMusicUiState(),
+    ytMusicSearchQuery: String = "",
+    onYtMusicSearchQueryChange: (String) -> Unit = {},
     menuItemsForPage: (IpodPage) -> List<IpodMenuEntry>,
     selectedIndexForPage: (IpodPage, Int) -> Int,
     listStateForPage: (IpodPage) -> LazyListState,
@@ -2202,6 +2675,8 @@ private fun IpodLcdBezel(
                                             maxLines = 1
                                         )
                                     }
+                                    val spKeyboard = LocalSoftwareKeyboardController.current
+                                    val spFocus = LocalFocusManager.current
                                     BasicTextField(
                                         value = spotifySearchQuery,
                                         onValueChange = onSpotifySearchQueryChange,
@@ -2212,6 +2687,13 @@ private fun IpodLcdBezel(
                                             color = searchText
                                         ),
                                         cursorBrush = SolidColor(statusAccentColor),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(
+                                            onSearch = {
+                                                spKeyboard?.hide()
+                                                spFocus.clearFocus(force = true)
+                                            }
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("ipod_spotify_search_input")
@@ -2254,6 +2736,8 @@ private fun IpodLcdBezel(
                                     spotifyState.searchResults.errorMessage!!
                                 else -> "No Spotify results for \"$spotifySearchQuery\"."
                             }
+                            val spListKeyboard = LocalSoftwareKeyboardController.current
+                            val spListFocus = LocalFocusManager.current
                             IpodMenuList(
                                 items = items,
                                 selectedIndex = selectedIdx,
@@ -2261,7 +2745,133 @@ private fun IpodLcdBezel(
                                 emptyMessage = emptySearchMsg,
                                 isDarkMode = isDarkMode,
                                 imageLoader = imageLoader,
-                                onTapItem = { idx -> onTapItem(animatedPage, idx) },
+                                onTapItem = { idx ->
+                                    spListKeyboard?.hide()
+                                    spListFocus.clearFocus(force = true)
+                                    onTapItem(animatedPage, idx)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .background(lcdBg)
+                            )
+                        }
+                    }
+                    IpodPage.YtMusicSearch -> {
+                        val items = menuItemsForPage(animatedPage)
+                        val selectedIdx = selectedIndexForPage(animatedPage, items.size)
+                        val searchBg = if (isDarkMode) Color(0xFF1A202B) else Color(0xFFEFF3F8)
+                        val searchText = if (isDarkMode) Color(0xFFF0F4FA) else Color(0xFF141920)
+                        val searchHint = if (isDarkMode) Color(0xFF8C97AA) else Color(0xFF6B7484)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(lcdBg)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(searchBg)
+                                    .padding(start = 10.dp, end = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = "Search YouTube Music",
+                                    tint = searchHint,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (ytMusicSearchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search YouTube Music…",
+                                            fontFamily = InstrumentSansFamily,
+                                            fontSize = 13.sp,
+                                            color = searchHint,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    val ytmKeyboard = LocalSoftwareKeyboardController.current
+                                    val ytmFocus = LocalFocusManager.current
+                                    BasicTextField(
+                                        value = ytMusicSearchQuery,
+                                        onValueChange = onYtMusicSearchQueryChange,
+                                        singleLine = true,
+                                        textStyle = TextStyle(
+                                            fontFamily = InstrumentSansFamily,
+                                            fontSize = 13.sp,
+                                            color = searchText
+                                        ),
+                                        cursorBrush = SolidColor(statusAccentColor),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(
+                                            onSearch = {
+                                                ytmKeyboard?.hide()
+                                                ytmFocus.clearFocus(force = true)
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("ipod_ytmusic_search_input")
+                                    )
+                                }
+                                if (ytMusicState.searchResults.isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier
+                                            .padding(end = 10.dp)
+                                            .size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = statusAccentColor
+                                    )
+                                } else if (ytMusicSearchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { onYtMusicSearchQueryChange("") },
+                                        modifier = Modifier.testTag("ipod_ytmusic_search_clear")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Clear search",
+                                            tint = searchHint,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(dividerColor)
+                            )
+                            val emptySearchMsg = when {
+                                ytMusicSearchQuery.isBlank() ->
+                                    "Type an artist, song, album, or playlist to search YouTube Music."
+                                ytMusicState.searchResults.isLoading ->
+                                    "Searching YouTube Music…"
+                                !ytMusicState.searchResults.errorMessage.isNullOrBlank() ->
+                                    ytMusicState.searchResults.errorMessage!!
+                                else -> "No YouTube Music results for \"$ytMusicSearchQuery\"."
+                            }
+                            val ytmListKeyboard = LocalSoftwareKeyboardController.current
+                            val ytmListFocus = LocalFocusManager.current
+                            IpodMenuList(
+                                items = items,
+                                selectedIndex = selectedIdx,
+                                listState = listStateForPage(animatedPage),
+                                emptyMessage = emptySearchMsg,
+                                isDarkMode = isDarkMode,
+                                imageLoader = imageLoader,
+                                onTapItem = { idx ->
+                                    ytmListKeyboard?.hide()
+                                    ytmListFocus.clearFocus(force = true)
+                                    onTapItem(animatedPage, idx)
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
@@ -2516,68 +3126,44 @@ private fun IpodHomeRightPane(
                 .clipToBounds()
                 .testTag("ipod_home_panning_art_pane")
         ) {
-            if (playbackState.isPlaying) {
-                // Authentic iPod Classic split-screen Ken Burns pan runs ONLY while actively playing
-                val panTransition = rememberInfiniteTransition(label = "ipod_classic_art_pan")
-                val panXFraction by panTransition.animateFloat(
-                    initialValue = -0.08f,
-                    targetValue = 0.08f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 16_000, easing = LinearEasing),
-                        repeatMode = AnimRepeatMode.Reverse
-                    ),
-                    label = "ipod_art_pan_x"
-                )
-                val panYFraction by panTransition.animateFloat(
-                    initialValue = -0.06f,
-                    targetValue = 0.06f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 20_000, easing = FastOutSlowInEasing),
-                        repeatMode = AnimRepeatMode.Reverse
-                    ),
-                    label = "ipod_art_pan_y"
-                )
-                val zoomScale by panTransition.animateFloat(
-                    initialValue = 1.20f,
-                    targetValue = 1.30f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 18_000, easing = FastOutSlowInEasing),
-                        repeatMode = AnimRepeatMode.Reverse
-                    ),
-                    label = "ipod_art_zoom"
-                )
-
-                Crossfade(
-                    targetState = activeTrack.artworkUrl to activeTrack.album,
-                    animationSpec = tween(durationMillis = 600),
-                    label = "ipod_home_art_crossfade",
-                    modifier = Modifier.fillMaxSize()
-                ) { (artUrl, albumLabel) ->
-                    CadenceArtwork(
-                        artworkUrl = artUrl,
-                        contentDescription = activeTrack.title,
-                        imageLoader = imageLoader,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = zoomScale
-                                scaleY = zoomScale
-                                translationX = size.width * panXFraction
-                                translationY = size.height * panYFraction
-                            },
-                        shape = RoundedCornerShape(0.dp),
-                        fallbackLabel = albumLabel
-                    )
+            // Advance Ken Burns pan clock ONLY while playing; when paused the clock stops (0fps)
+            // and the cover art remains frozen at its exact zoom/pan without snapping.
+            var animTimeMs by remember { mutableLongStateOf(0L) }
+            LaunchedEffect(playbackState.isPlaying) {
+                if (!playbackState.isPlaying) return@LaunchedEffect
+                var lastFrameMs = withFrameMillis { it }
+                while (true) {
+                    val nowMs = withFrameMillis { it }
+                    val deltaMs = (nowMs - lastFrameMs).coerceIn(0L, 64L)
+                    lastFrameMs = nowMs
+                    animTimeMs += deltaMs
                 }
-            } else {
-                // Static 0fps framed artwork when paused to save GPU & battery
+            }
+
+            Crossfade(
+                targetState = activeTrack.artworkUrl to activeTrack.album,
+                animationSpec = tween(durationMillis = 600),
+                label = "ipod_home_art_crossfade",
+                modifier = Modifier.fillMaxSize()
+            ) { (artUrl, albumLabel) ->
                 CadenceArtwork(
-                    artworkUrl = activeTrack.artworkUrl,
+                    artworkUrl = artUrl,
                     contentDescription = activeTrack.title,
                     imageLoader = imageLoader,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val t = animTimeMs.toFloat()
+                            val panXFraction = kotlin.math.sin(t / 5100f) * 0.08f
+                            val panYFraction = kotlin.math.cos(t / 6400f) * 0.06f
+                            val zoomScale = 1.24f + kotlin.math.sin(t / 5700f) * 0.04f
+                            scaleX = zoomScale
+                            scaleY = zoomScale
+                            translationX = size.width * panXFraction
+                            translationY = size.height * panYFraction
+                        },
                     shape = RoundedCornerShape(0.dp),
-                    fallbackLabel = activeTrack.album
+                    fallbackLabel = albumLabel
                 )
             }
 
@@ -2764,19 +3350,30 @@ private fun IpodNowPlayingLcdContent(
                     )
                 }
             }
-            Text(
-                text = when {
-                    showLyrics -> track.title
-                    isFavoriteMode -> "Rating"
-                    else -> track.audioSpecLabel
-                },
-                fontFamily = SplineSansMonoFamily,
-                fontSize = 10.sp,
-                color = accentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 8.dp)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = when {
+                        showLyrics -> track.title
+                        isFavoriteMode -> "Rating"
+                        else -> track.audioSpecLabel
+                    },
+                    fontFamily = SplineSansMonoFamily,
+                    fontSize = 10.sp,
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+                if (!track.isYtMusicTrack) {
+                    CadenceCastButton(
+                        tint = accentColor,
+                        modifier = Modifier.size(26.dp).testTag("ipod_np_cast")
+                    )
+                }
+            }
         }
 
         // Adaptive Now Playing stage: Lyrics view OR Artwork showcase (tap artwork to toggle lyrics)

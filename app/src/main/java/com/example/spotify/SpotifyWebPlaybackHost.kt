@@ -101,12 +101,18 @@ class SpotifyWebSdkController {
         evalJs("window.__kernSpotify && window.__kernSpotify.disconnect();")
     }
 
+    @Volatile
+    private var lastWebViewActive: Boolean? = null
+
     fun setWebViewActive(active: Boolean) {
+        if (lastWebViewActive == active) return
+        lastWebViewActive = active
         mainHandler.post {
             val view = webView ?: return@post
             runCatching {
                 if (active) {
                     view.onResume()
+                    view.resumeTimers()
                 } else {
                     view.onPause()
                 }

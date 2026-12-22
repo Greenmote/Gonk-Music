@@ -93,6 +93,7 @@ import com.example.data.repository.RepeatMode
 import com.example.lyrics.LyricsUiState
 import com.example.playback.PlaybackUiState
 import com.example.ui.components.CadenceArtwork
+import com.example.ui.components.CadenceCastButton
 import com.example.ui.components.SyncedLyricsPane
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.CadenceMonoStyle
@@ -247,23 +248,34 @@ fun NowPlayingScreen(
                         .background(Color.White.copy(alpha = 0.45f))
                 )
 
-                IconButton(
-                    onClick = { showLyrics = !showLyrics },
-                    modifier = Modifier.testTag("now_playing_lyrics_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(if (showLyrics) overlayAccentPill else Color.Transparent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lyrics,
-                            contentDescription = if (showLyrics) "Show album artwork" else "Show lyrics",
+                    if (!track.isYtMusicTrack) {
+                        CadenceCastButton(
                             tint = overlayPrimaryText,
-                            modifier = Modifier.size(23.dp)
+                            modifier = Modifier.testTag("now_playing_cast_button")
                         )
+                    }
+                    IconButton(
+                        onClick = { showLyrics = !showLyrics },
+                        modifier = Modifier.testTag("now_playing_lyrics_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(if (showLyrics) overlayAccentPill else Color.Transparent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lyrics,
+                                contentDescription = if (showLyrics) "Show album artwork" else "Show lyrics",
+                                tint = overlayPrimaryText,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
                     }
                 }
             }

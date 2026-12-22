@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -93,7 +94,13 @@ import com.example.ui.screens.plex.PlexOfflineBadge
 import com.example.ui.screens.spotify.SpotifyCatalogSearchResultsView
 import com.example.ui.screens.spotify.SpotifyHomeContent
 import com.example.ui.screens.spotify.SpotifyPlaylistsContent
+import com.example.ui.screens.ytmusic.YtMusicHomeContent
+import com.example.ui.screens.ytmusic.YtMusicPlaylistsContent
+import com.example.ui.screens.ytmusic.YtMusicPodcastsContent
+import com.example.ui.screens.ytmusic.YtMusicSearchResultsContent
 import com.example.ui.theme.CadenceMonoStyle
+import com.example.ytmusic.YtMusicDiscoveryActions
+import com.example.ytmusic.YtMusicUiState
 
 @Composable
 fun MusicLibraryScreen(
@@ -102,6 +109,9 @@ fun MusicLibraryScreen(
     spotifyState: SpotifyUiState,
     isSpotifyActive: Boolean,
     spotifyActions: SpotifyDiscoveryActions,
+    ytMusicState: YtMusicUiState = YtMusicUiState(),
+    isYtMusicActive: Boolean = false,
+    ytMusicActions: YtMusicDiscoveryActions = YtMusicDiscoveryActions(),
     imageLoader: ImageLoader,
     onSelectTab: (LibraryTab) -> Unit,
     onToggleSearch: (Boolean) -> Unit,
@@ -125,13 +135,14 @@ fun MusicLibraryScreen(
     var optionsTrack by remember { mutableStateOf<TrackEntity?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
-    val visibleTabs = remember(isSpotifyActive) {
+    val visibleTabs = remember(isSpotifyActive, isYtMusicActive) {
         buildList {
             add(LibraryTab.HOME)
             add(LibraryTab.ARTISTS)
             add(LibraryTab.ALBUMS)
             add(LibraryTab.SONGS)
-            if (isSpotifyActive) add(LibraryTab.PLAYLISTS)
+            if (isSpotifyActive || isYtMusicActive) add(LibraryTab.PLAYLISTS)
+        if (isYtMusicActive) add(LibraryTab.PODCASTS)
             add(LibraryTab.GENRES)
             add(LibraryTab.FAVORITES)
         }
@@ -258,17 +269,31 @@ fun MusicLibraryScreen(
             }
         }
 
-        // Expandable Live Search Bar
+        // Expandable Live Search Bar (local state prevents async StateFlow cursor jumping)
+        var localSearchQuery by rememberSaveable { mutableStateOf(state.searchQuery) }
+        LaunchedEffect(state.isSearchActive) {
+            if (!state.isSearchActive) {
+                localSearchQuery = ""
+            } else if (localSearchQuery.isEmpty() && state.searchQuery.isNotEmpty()) {
+                localSearchQuery = state.searchQuery
+            }
+        }
         if (state.isSearchActive) {
             OutlinedTextField(
-                value = state.searchQuery,
-                onValueChange = onSearchQueryChange,
+                value = localSearchQuery,
+                onValueChange = { updated ->
+                    localSearchQuery = updated
+                    onSearchQueryChange(updated)
+                    if (isYtMusicActive) {
+                        ytMusicActions.onSearchQueryChange(updated)
+                    }
+                },
                 placeholder = {
                     Text(
-                        if (isSpotifyActive) {
-                            stringResource(R.string.library_search_placeholder_spotify)
-                        } else {
-                            stringResource(R.string.library_search_placeholder)
+                        when {
+                            isSpotifyActive -> stringResource(R.string.library_search_placeholder_spotify)
+                            isYtMusicActive -> "Search library & YouTube Music…"
+                            else -> stringResource(R.string.library_search_placeholder)
                         }
                     )
                 },
@@ -302,6 +327,7 @@ fun MusicLibraryScreen(
 
         // Main Library / Spotify Discovery Content (swipeable across categories)
         val showSpotifyCatalogSearch = isSpotifyActive && state.isSearchActive && query.length >= 2
+        val showYtMusicSearch = isYtMusicActive && state.isSearchActive && query.length >= 2
         if (showSpotifyCatalogSearch) {
             Box(
                 modifier = Modifier
@@ -323,6 +349,18 @@ fun MusicLibraryScreen(
                     onToggleLocalFavorite = onToggleFavorite
                 )
             }
+        } else if (showYtMusicSearch) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                YtMusicSearchResultsContent(
+                    state = ytMusicState,
+                    imageLoader = imageLoader,
+                    actions = ytMusicActions
+                )
+            }
         } else {
             HorizontalPager(
                 state = pagerState,
@@ -334,24 +372,37 @@ fun MusicLibraryScreen(
                 val tab = visibleTabs.getOrElse(pageIndex) { LibraryTab.HOME }
                 when {
                     tab == LibraryTab.HOME -> {
-                        LibraryHomeContent(
-                            state = state,
-                            currentTrackId = currentTrack?.fileId,
-                            spotifyState = spotifyState,
-                            isSpotifyActive = isSpotifyActive,
-                            spotifyActions = spotifyActions,
-                            imageLoader = imageLoader,
-                            listState = homeListState,
-                            onOpenAlbum = onOpenAlbum,
-                            onOpenArtist = onOpenArtist,
-                            onPlayTracks = onPlayTracks,
-                            onLongPressAlbum = onLongPressAlbum,
-                            onLongPressTrack = onLongPressTrack,
-                            onToggleFavorite = onToggleFavorite,
-                            onChooseFolders = onOpenFolders,
-                            onScanAllAudio = onScanAllAudio,
-                            onReshuffleHome = onReshuffleHome
-                        )
+                        if (isYtMusicActive) {
+                            LaunchedEffect(Unit) {
+                                if (!ytMusicState.homeFeed.hasLoaded && !ytMusicState.homeFeed.isLoading) {
+                                    ytMusicActions.onRefreshHome()
+                                }
+                            }
+                            YtMusicHomeContent(
+                                state = ytMusicState,
+                                imageLoader = imageLoader,
+                                actions = ytMusicActions
+                            )
+                        } else {
+                            LibraryHomeContent(
+                                state = state,
+                                currentTrackId = currentTrack?.fileId,
+                                spotifyState = spotifyState,
+                                isSpotifyActive = isSpotifyActive,
+                                spotifyActions = spotifyActions,
+                                imageLoader = imageLoader,
+                                listState = homeListState,
+                                onOpenAlbum = onOpenAlbum,
+                                onOpenArtist = onOpenArtist,
+                                onPlayTracks = onPlayTracks,
+                                onLongPressAlbum = onLongPressAlbum,
+                                onLongPressTrack = onLongPressTrack,
+                                onToggleFavorite = onToggleFavorite,
+                                onChooseFolders = onOpenFolders,
+                                onScanAllAudio = onScanAllAudio,
+                                onReshuffleHome = onReshuffleHome
+                            )
+                        }
                     }
                     isSpotifyActive && tab == LibraryTab.PLAYLISTS -> {
                         SpotifyPlaylistsContent(
@@ -359,6 +410,27 @@ fun MusicLibraryScreen(
                             query = query,
                             imageLoader = imageLoader,
                             onOpenPlaylist = spotifyActions.onOpenPlaylist
+                        )
+                    }
+                    isYtMusicActive && tab == LibraryTab.PLAYLISTS -> {
+                        LaunchedEffect(ytMusicState.session.isAuthenticated) {
+                            if (ytMusicState.session.isAuthenticated &&
+                                !ytMusicState.library.hasLoaded && !ytMusicState.library.isLoading
+                            ) {
+                                ytMusicActions.onRefreshLibrary()
+                            }
+                        }
+                        YtMusicPlaylistsContent(
+                            state = ytMusicState,
+                            imageLoader = imageLoader,
+                            actions = ytMusicActions
+                        )
+                    }
+                    isYtMusicActive && tab == LibraryTab.PODCASTS -> {
+                        YtMusicPodcastsContent(
+                            state = ytMusicState,
+                            imageLoader = imageLoader,
+                            actions = ytMusicActions
                         )
                     }
                     state.tracks.isEmpty() -> {
@@ -372,6 +444,7 @@ fun MusicLibraryScreen(
                         when (tab) {
                             LibraryTab.HOME,
                             LibraryTab.PLAYLISTS,
+                            LibraryTab.PODCASTS,
                             LibraryTab.ALBUMS -> AlbumsGridContent(
                                 albums = filteredAlbums,
                                 gridState = albumsGridState,
@@ -481,6 +554,7 @@ private fun LibraryCategoryTabsRow(
                 LibraryTab.ALBUMS -> stringResource(R.string.library_tab_albums)
                 LibraryTab.SONGS -> stringResource(R.string.library_tab_songs)
                 LibraryTab.PLAYLISTS -> stringResource(R.string.library_tab_playlists)
+        LibraryTab.PODCASTS -> "Podcasts"
                 LibraryTab.GENRES -> stringResource(R.string.library_tab_genres)
                 LibraryTab.FAVORITES -> stringResource(R.string.library_tab_favorites)
             }
@@ -634,6 +708,7 @@ private fun LibraryEmptyState(
                 LibraryTab.ARTISTS -> stringResource(R.string.library_empty_artists)
                 LibraryTab.SONGS -> stringResource(R.string.library_empty_songs)
                 LibraryTab.PLAYLISTS -> stringResource(R.string.library_empty_playlists)
+        LibraryTab.PODCASTS -> "No followed podcasts yet."
                 LibraryTab.GENRES -> stringResource(R.string.library_empty_genres)
                 LibraryTab.FAVORITES -> stringResource(R.string.library_empty_favorites)
                 LibraryTab.ALBUMS -> stringResource(R.string.library_empty_title)

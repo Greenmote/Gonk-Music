@@ -51,6 +51,8 @@ import com.example.spotify.SpotifyUiState
 import com.example.subsonic.SubsonicAudioQuality
 import com.example.subsonic.SubsonicController
 import com.example.subsonic.SubsonicUiState
+import com.example.ytmusic.YtMusicController
+import com.example.ytmusic.YtMusicUiState
 import com.example.ui.screens.HomeRandomPicks
 import com.example.ui.screens.HomeStaticShelves
 import com.example.ui.screens.RecentlyPlayedEntry
@@ -150,7 +152,7 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
-    private enum class ActivePlaybackSource { LOCAL, SPOTIFY }
+    private enum class ActivePlaybackSource { LOCAL, SPOTIFY, YTMUSIC_WEB }
 
     private val _activeSource = MutableStateFlow(ActivePlaybackSource.LOCAL)
 
@@ -199,6 +201,26 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
 
     val subsonicState: StateFlow<SubsonicUiState> = subsonicController.uiState
 
+    val ytMusicController = YtMusicController(
+        context = application,
+        scope = viewModelScope,
+        onNotify = { msg -> _events.tryEmit(UiEvent.ShowMessage(msg)) },
+        onPlayResolvedTracks = { tracks, startIndex, shuffle ->
+            _activeSource.value = ActivePlaybackSource.LOCAL
+            spotifyController.pauseIfPlaying()
+            playbackController.playTracks(tracks, startIndex, shuffle)
+        },
+        onStartWebPlayback = {
+            _activeSource.value = ActivePlaybackSource.YTMUSIC_WEB
+            spotifyController.pauseIfPlaying()
+            if (playbackController.state.value.isPlaying) {
+                playbackController.togglePlayPause()
+            }
+        }
+    )
+
+    val ytMusicState: StateFlow<YtMusicUiState> = ytMusicController.uiState
+
     private val lyricsRepository = LyricsRepository(
         context = application,
         subsonicLyricsFetcher = { songId, artist, title ->
@@ -212,8 +234,10 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
     val playbackState: StateFlow<PlaybackUiState> = combine(
         _activeSource,
         playbackController.state,
-        spotifyController.unifiedPlaybackState
-    ) { source, localState, spotifyPbState ->
+        spotifyController.unifiedPlaybackState,
+        ytMusicController.queueState,
+        ytMusicController.webPlaybackState
+    ) { source, localState, spotifyPbState, ytQueuePair, ytWebState ->
         when (source) {
             ActivePlaybackSource.SPOTIFY -> {
                 if (spotifyPbState.currentTrack != null || spotifyPbState.isBuffering || !spotifyPbState.playbackError.isNullOrBlank()) {
@@ -222,7 +246,28 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
                     localState
                 }
             }
-            ActivePlaybackSource.LOCAL -> localState
+            ActivePlaybackSource.YTMUSIC_WEB -> {
+                val (ytQueue, ytIndex) = ytQueuePair
+                if (ytQueue.isNotEmpty()) {
+                    ytWebState.copy(
+                        queue = ytQueue,
+                        currentIndex = ytIndex.coerceIn(0, ytQueue.lastIndex)
+                    )
+                } else {
+                    ytWebState
+                }
+            }
+            ActivePlaybackSource.LOCAL -> {
+                val (ytQueue, ytIndex) = ytQueuePair
+                if (localState.currentTrack?.isYtMusicTrack == true && ytQueue.isNotEmpty()) {
+                    localState.copy(
+                        queue = ytQueue,
+                        currentIndex = ytIndex.coerceIn(0, ytQueue.lastIndex)
+                    )
+                } else {
+                    localState
+                }
+            }
         }
     }.stateIn(
         scope = viewModelScope,
@@ -266,9 +311,10 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
 
     private val subsonicSourceFlow = combine(
         subsonicController.subsonicTracks,
-        subsonicController.uiState.map { it.session.isConnected }.distinctUntilChanged()
-    ) { subTracks, subConnected ->
-        subTracks to subConnected
+        subsonicController.uiState.map { it.session.isConnected }.distinctUntilChanged(),
+        ytMusicController.ytMusicTracks
+    ) { subTracks, subConnected, ytTracks ->
+        Triple(subTracks, subConnected, ytTracks)
     }.distinctUntilChanged()
 
     private val externalSourcesFlow = combine(
@@ -279,15 +325,16 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
             (px.session.isConnected || px.downloadedTrackIds.isNotEmpty()) to px.isServerReachable
         }.distinctUntilChanged(),
         subsonicSourceFlow
-    ) { spotifyTracks, spAuth, plexTracks, pxFlags, subsonic ->
+    ) { spotifyTracks, spAuth, plexTracks, pxFlags, subsonicAndYt ->
         ExternalSourcesSnapshot(
             spotifyTracks = spotifyTracks,
             spotifyAuthenticated = spAuth,
             plexTracks = plexTracks,
             plexAvailable = pxFlags.first,
             plexServerReachable = pxFlags.second,
-            subsonicTracks = subsonic.first,
-            subsonicConnected = subsonic.second
+            subsonicTracks = subsonicAndYt.first,
+            subsonicConnected = subsonicAndYt.second,
+            ytMusicTracks = subsonicAndYt.third
         )
     }.distinctUntilChanged()
 
@@ -310,6 +357,7 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
             LibraryDataSettings(
                 localMusicEnabled = settings.localMusicEnabled,
                 spotifyEnabled = settings.spotifyEnabled,
+                ytMusicEnabled = settings.ytMusicEnabled,
                 plexEnabled = settings.plexEnabled,
                 subsonicEnabled = settings.subsonicEnabled,
                 albumSortOrder = settings.albumSortOrder
@@ -342,6 +390,12 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
         }
         val effectiveSubsonic = if (isOnline && settings.subsonicEnabled && external.subsonicConnected) {
             external.subsonicTracks
+        } else {
+            emptyList()
+        }
+        val effectiveYtMusic = if (settings.ytMusicEnabled && !settings.spotifyEnabled) {
+            // Keep cached YouTube Music tracks visible across brief offline/network-validation blips
+            external.ytMusicTracks
         } else {
             emptyList()
         }
@@ -379,7 +433,7 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
-        val mergedTracks = deduplicatedLocal + effectiveSpotify + deduplicatedPlex + effectiveSubsonic
+        val mergedTracks = deduplicatedLocal + effectiveSpotify + effectiveYtMusic + deduplicatedPlex + effectiveSubsonic
         val tracksById = mergedTracks.associateBy { it.fileId }
         val albumAndArtistTracks = mergedTracks.filter { it.isIncludedInAlbumsAndArtists }
         val builtAlbums = CadenceRepository.buildAlbums(albumAndArtistTracks, settings.albumSortOrder)
@@ -405,23 +459,48 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
         Triple(settings, recentIds, persistedPicks)
     }.distinctUntilChanged()
 
+    private val ytmArtistArtFlow: kotlinx.coroutines.flow.Flow<Map<String, String>> = ytMusicController.uiState
+        .map { state ->
+            buildMap {
+                state.library.artists.forEach { artist ->
+                    val url = artist.bestThumbnailUrl?.takeIf { it.isNotBlank() } ?: return@forEach
+                    val key = artist.name.trim().lowercase()
+                    if (key.isNotEmpty()) put(key, url)
+                }
+            }
+        }
+        .distinctUntilChanged()
+
     val libraryState: StateFlow<CadenceLibraryState> = combine(
         dataFlow,
         libraryMetaFlow,
         uiControlsFlow,
-        externalSyncOverlayFlow
-    ) { data, (settings, recentIds, persistedPicks), controls, (spSync, pxSync, subSync) ->
+        externalSyncOverlayFlow,
+        ytmArtistArtFlow
+    ) { data, (settings, recentIds, persistedPicks), controls, (spSync, pxSync, subSync), ytmArtistArt ->
+        val enrichedArtists = if (ytmArtistArt.isEmpty()) {
+            data.artists
+        } else {
+            data.artists.map { artist ->
+                val ytmUrl = ytmArtistArt[artist.name.trim().lowercase()]
+                if (ytmUrl != null && ytmUrl != artist.artworkUrl) {
+                    artist.copy(artworkUrl = ytmUrl)
+                } else {
+                    artist
+                }
+            }
+        }
         val recentlyPlayed = recentIds.mapNotNull { data.tracksById[it] }
         val recentlyPlayedEntries = buildRecentlyPlayedEntries(
             recentTracks = recentlyPlayed,
             albums = data.albums,
-            artists = data.artists
+            artists = enrichedArtists
         )
         val homeRandomPicks = resolveHomeRandomPicks(
             persisted = persistedPicks,
             tracks = data.tracks,
             albums = data.albums,
-            artists = data.artists
+            artists = enrichedArtists
         )
         val effectiveSyncStatus = when {
             controls.syncStatus !is SyncStatus.Idle -> controls.syncStatus
@@ -463,7 +542,7 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
             homeRandomPicks = homeRandomPicks,
             homeStaticShelves = data.homeStaticShelves,
             albums = data.albums,
-            artists = data.artists,
+            artists = enrichedArtists,
             genres = data.genres,
             folders = data.folders,
             selectedTab = controls.tab,
@@ -597,6 +676,16 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
             if (settings.spotifyEnabled && spotifyController.uiState.value.session.isAuthenticated) {
                 spotifyController.refreshIfStale(HOME_AUTO_REFRESH_INTERVAL_MS)
             }
+            if (settings.ytMusicEnabled && !settings.spotifyEnabled) {
+                if (!ytMusicController.uiState.value.homeFeed.hasLoaded) {
+                    ytMusicController.loadHome()
+                }
+                if (ytMusicController.uiState.value.session.isAuthenticated &&
+                    !ytMusicController.uiState.value.library.hasLoaded
+                ) {
+                    ytMusicController.loadLibrary()
+                }
+            }
             if (settings.plexEnabled && plexController.uiState.value.session.isConnected) {
                 plexController.checkServerReachability(syncIfEmpty = true)
             }
@@ -715,6 +804,10 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
                             plexController.setForegroundReachabilityMonitoring(true)
                         }
                     }
+                    // Recover YouTube Music WebView playback and retry library load if incomplete
+                    if (settings.ytMusicEnabled) {
+                        ytMusicController.onNetworkChanged(isOnline = true)
+                    }
                 }
                 previousNet = net
             }
@@ -729,6 +822,7 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
         isForegroundActive = active
         playbackController.setForegroundActive(active)
         spotifyController.setForegroundActive(active)
+        ytMusicController.setForegroundActive(active)
         if (active) {
             // Load any lyrics that were deferred while playing with screen off
             val pending = pendingLyricsTrack
@@ -999,6 +1093,7 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
         }
         plexController.setForegroundReachabilityMonitoring(false)
         spotifyController.release()
+        ytMusicController.release()
         playbackController.release()
         super.onCleared()
     }
@@ -1194,6 +1289,13 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             preferences.setSpotifyEnabled(enabled)
             if (enabled) {
+                val current = playbackController.state.value.currentTrack
+                if (_activeSource.value == ActivePlaybackSource.LOCAL &&
+                    playbackController.state.value.isPlaying &&
+                    current?.isYtMusicTrack == true
+                ) {
+                    playbackController.togglePlayPause()
+                }
                 if (!spotifyController.uiState.value.session.isAuthenticated) {
                     spotifyController.setSetupGuideVisible(true)
                 } else if (spotifyController.spotifyTracks.value.isEmpty()) {
@@ -1201,6 +1303,31 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
                 }
             } else {
                 spotifyController.pauseIfPlaying()
+            }
+        }
+    }
+
+    fun setYtMusicEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setYtMusicEnabled(enabled)
+            if (enabled) {
+                spotifyController.pauseIfPlaying()
+                if (!ytMusicController.uiState.value.homeFeed.hasLoaded) {
+                    ytMusicController.loadHome()
+                }
+                if (ytMusicController.uiState.value.session.isAuthenticated &&
+                    !ytMusicController.uiState.value.library.hasLoaded
+                ) {
+                    ytMusicController.loadLibrary()
+                }
+            } else {
+                val current = playbackController.state.value.currentTrack
+                if (_activeSource.value == ActivePlaybackSource.LOCAL &&
+                    playbackController.state.value.isPlaying &&
+                    current?.isYtMusicTrack == true
+                ) {
+                    playbackController.togglePlayPause()
+                }
             }
         }
     }
@@ -1441,6 +1568,22 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
         plexController.removeAlbumDownloads(album.name, album.tracks)
     }
 
+    fun downloadYtMusicTrack(track: TrackEntity) {
+        ytMusicController.downloadTrack(track)
+    }
+
+    fun removeYtMusicTrackDownload(track: TrackEntity) {
+        ytMusicController.removeTrackDownload(track)
+    }
+
+    fun downloadYtMusicAlbum(album: AlbumSummary) {
+        ytMusicController.downloadAlbum(album.name, album.tracks)
+    }
+
+    fun removeYtMusicAlbumDownloads(album: AlbumSummary) {
+        ytMusicController.removeAlbumDownloads(album.name, album.tracks)
+    }
+
     fun toggleFolderSelection(folderId: String, selected: Boolean) {
         viewModelScope.launch {
             repository.toggleFolderSelection(folderId, selected)
@@ -1455,14 +1598,20 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
         }
         if (selected.isSpotifyTrack) {
             _activeSource.value = ActivePlaybackSource.SPOTIFY
+            ytMusicController.pauseWebIfPlaying()
             if (playbackController.state.value.isPlaying) {
                 playbackController.togglePlayPause()
             }
             spotifyController.playSpotifyTracks(tracks, startIndex, shuffle)
+        } else if (selected.isYtMusicTrack) {
+            _activeSource.value = ActivePlaybackSource.LOCAL
+            spotifyController.pauseIfPlaying()
+            ytMusicController.playTrackEntities(tracks, startIndex, shuffle)
         } else {
             _activeSource.value = ActivePlaybackSource.LOCAL
             spotifyController.pauseIfPlaying()
-            val localOnly = tracks.filterNot { it.isSpotifyTrack }
+            ytMusicController.pauseWebIfPlaying()
+            val localOnly = tracks.filterNot { it.isSpotifyTrack || it.isYtMusicTrack }
             val mappedIdx = localOnly.indexOfFirst { it.fileId == selected.fileId }.coerceAtLeast(0)
             playbackController.playTracks(localOnly, mappedIdx, shuffle)
         }
@@ -1471,6 +1620,7 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
     fun togglePlayPause() {
         when (_activeSource.value) {
             ActivePlaybackSource.SPOTIFY -> spotifyController.togglePlayPause()
+            ActivePlaybackSource.YTMUSIC_WEB -> ytMusicController.toggleWebPlayPause()
             ActivePlaybackSource.LOCAL -> playbackController.togglePlayPause()
         }
     }
@@ -1478,20 +1628,49 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
     fun skipPrevious() {
         when (_activeSource.value) {
             ActivePlaybackSource.SPOTIFY -> spotifyController.skipPrevious()
-            ActivePlaybackSource.LOCAL -> playbackController.skipPrevious()
+            ActivePlaybackSource.YTMUSIC_WEB -> {
+                if (ytMusicController.captureWebPositionMs() > 3_000L) {
+                    ytMusicController.seekWebTo(0L)
+                } else if (!ytMusicController.skipPrevious()) {
+                    ytMusicController.seekWebTo(0L)
+                }
+            }
+            ActivePlaybackSource.LOCAL -> {
+                val active = playbackController.state.value.currentTrack
+                if (active?.isYtMusicTrack == true) {
+                    if (playbackController.captureLivePositionMs() > 3_000L) {
+                        playbackController.seekTo(0L)
+                    } else if (!ytMusicController.skipPrevious()) {
+                        playbackController.seekTo(0L)
+                    }
+                } else {
+                    playbackController.skipPrevious()
+                }
+            }
         }
     }
 
     fun skipNext() {
         when (_activeSource.value) {
             ActivePlaybackSource.SPOTIFY -> spotifyController.skipNext()
-            ActivePlaybackSource.LOCAL -> playbackController.skipNext()
+            ActivePlaybackSource.YTMUSIC_WEB -> ytMusicController.skipNext()
+            ActivePlaybackSource.LOCAL -> {
+                val active = playbackController.state.value.currentTrack
+                if (active?.isYtMusicTrack == true) {
+                    if (!ytMusicController.skipNext()) {
+                        playbackController.skipNext()
+                    }
+                } else {
+                    playbackController.skipNext()
+                }
+            }
         }
     }
 
     fun seekTo(positionMs: Long) {
         when (_activeSource.value) {
             ActivePlaybackSource.SPOTIFY -> spotifyController.seekTo(positionMs)
+            ActivePlaybackSource.YTMUSIC_WEB -> ytMusicController.seekWebTo(positionMs)
             ActivePlaybackSource.LOCAL -> playbackController.seekTo(positionMs)
         }
     }
@@ -1499,6 +1678,7 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
     fun toggleShuffle() {
         when (_activeSource.value) {
             ActivePlaybackSource.SPOTIFY -> spotifyController.toggleShuffle()
+            ActivePlaybackSource.YTMUSIC_WEB -> Unit
             ActivePlaybackSource.LOCAL -> playbackController.toggleShuffle()
         }
     }
@@ -1506,6 +1686,7 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
     fun cycleRepeatMode() {
         when (_activeSource.value) {
             ActivePlaybackSource.SPOTIFY -> spotifyController.cycleRepeatMode()
+            ActivePlaybackSource.YTMUSIC_WEB -> Unit
             ActivePlaybackSource.LOCAL -> playbackController.cycleRepeatMode()
         }
     }
@@ -1513,14 +1694,32 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
     fun jumpToQueueIndex(index: Int) {
         when (_activeSource.value) {
             ActivePlaybackSource.SPOTIFY -> spotifyController.jumpToQueueIndex(index)
-            ActivePlaybackSource.LOCAL -> playbackController.jumpToQueueIndex(index)
+            ActivePlaybackSource.YTMUSIC_WEB -> ytMusicController.jumpToQueueIndex(index)
+            ActivePlaybackSource.LOCAL -> {
+                if (playbackController.state.value.currentTrack?.isYtMusicTrack == true) {
+                    if (!ytMusicController.jumpToQueueIndex(index)) {
+                        playbackController.jumpToQueueIndex(index)
+                    }
+                } else {
+                    playbackController.jumpToQueueIndex(index)
+                }
+            }
         }
     }
 
     fun removeFromQueue(index: Int) {
         when (_activeSource.value) {
             ActivePlaybackSource.SPOTIFY -> spotifyController.removeFromQueue(index)
-            ActivePlaybackSource.LOCAL -> playbackController.removeFromQueue(index)
+            ActivePlaybackSource.YTMUSIC_WEB -> ytMusicController.removeFromQueue(index)
+            ActivePlaybackSource.LOCAL -> {
+                if (playbackController.state.value.currentTrack?.isYtMusicTrack == true) {
+                    if (!ytMusicController.removeFromQueue(index)) {
+                        playbackController.removeFromQueue(index)
+                    }
+                } else {
+                    playbackController.removeFromQueue(index)
+                }
+            }
         }
     }
 
@@ -1566,6 +1765,12 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
         if (track.isSubsonicTrack) {
             val next = !track.isFavorite
             subsonicController.toggleStar(track)
+            playbackController.updateTrackMetadata(track.copy(isFavorite = next))
+            return
+        }
+        if (track.isYtMusicTrack) {
+            val next = !track.isFavorite
+            ytMusicController.toggleLikeTrack(track)
             playbackController.updateTrackMetadata(track.copy(isFavorite = next))
             return
         }
@@ -1712,7 +1917,8 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
         val plexAvailable: Boolean,
         val plexServerReachable: Boolean,
         val subsonicTracks: List<TrackEntity>,
-        val subsonicConnected: Boolean
+        val subsonicConnected: Boolean,
+        val ytMusicTracks: List<TrackEntity>
     )
 
     private fun normalizeMediaUriKey(uriStr: String): String? {
@@ -1802,6 +2008,7 @@ class CadenceViewModel(application: Application) : AndroidViewModel(application)
     private data class LibraryDataSettings(
         val localMusicEnabled: Boolean,
         val spotifyEnabled: Boolean,
+        val ytMusicEnabled: Boolean,
         val plexEnabled: Boolean,
         val subsonicEnabled: Boolean,
         val albumSortOrder: AlbumSortOrder

@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -242,6 +243,7 @@ internal fun ZuneMusicHubView(
                 0 -> ZuneArtistsPivot(
                     artists = libraryState.artists,
                     listState = artistsListState,
+                    imageLoader = imageLoader,
                     accentColor = accentColor,
                     onOpenArtist = onOpenArtist
                 )
@@ -284,6 +286,7 @@ internal fun ZuneMusicHubView(
 private fun ZuneArtistsPivot(
     artists: List<ArtistSummary>,
     listState: LazyListState,
+    imageLoader: ImageLoader,
     accentColor: Color,
     onOpenArtist: (String) -> Unit
 ) {
@@ -347,30 +350,41 @@ private fun ZuneArtistsPivot(
                         }
                     }
                     is ArtistSummary -> {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 52.dp)
+                                .heightIn(min = 56.dp)
                                 .clickable { onOpenArtist(item.name) }
-                                .padding(vertical = 8.dp)
+                                .padding(vertical = 6.dp)
                                 .testTag("zune_artist_row_${item.name}"),
-                            verticalArrangement = Arrangement.Center
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = item.name,
-                                fontFamily = OpenSansFamily,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Light,
-                                color = ZuneColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            CadenceArtwork(
+                                artworkUrl = item.artworkUrl,
+                                contentDescription = item.name,
+                                imageLoader = imageLoader,
+                                modifier = Modifier.size(44.dp),
+                                shape = CircleShape,
+                                fallbackLabel = item.name
                             )
-                            Text(
-                                text = "${item.albumCount} album${if (item.albumCount == 1) "" else "s"} • ${item.trackCount} song${if (item.trackCount == 1) "" else "s"}",
-                                fontFamily = OpenSansFamily,
-                                fontSize = 12.sp,
-                                color = ZuneColors.TextMuted
-                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                                Text(
+                                    text = item.name,
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Light,
+                                    color = ZuneColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${item.albumCount} album${if (item.albumCount == 1) "" else "s"} • ${item.trackCount} song${if (item.trackCount == 1) "" else "s"}",
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 12.sp,
+                                    color = ZuneColors.TextMuted
+                                )
+                            }
                         }
                     }
                 }
@@ -552,7 +566,7 @@ private fun ZuneSongsPivot(
                 isPlaying = isPlaying,
                 accentColor = accentColor,
                 onClick = { onPlayTracks(tracks, idx, false) },
-                onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                 onToggleFavorite = { onToggleFavorite(track) }
             )
         }
@@ -647,7 +661,7 @@ private fun ZuneFavoritesPivot(
                 isPlaying = track.fileId == currentPlayingTrackId,
                 accentColor = accentColor,
                 onClick = { onPlayTracks(favorites, idx, false) },
-                onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                 onToggleFavorite = { onToggleFavorite(track) }
             )
         }
@@ -849,7 +863,7 @@ internal fun ZuneArtistDetailView(
                         isPlaying = track.fileId == currentPlayingTrackId,
                         accentColor = accentColor,
                         onClick = { onPlayTracks(artist.tracks, idx, false) },
-                        onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                        onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                         onToggleFavorite = { onToggleFavorite(track) }
                     )
                 }
@@ -1047,7 +1061,7 @@ internal fun ZuneAlbumDetailView(
                         isPlaying = track.fileId == currentPlayingTrackId,
                         accentColor = accentColor,
                         onClick = { onPlayTracks(album.tracks, idx, false) },
-                        onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                        onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                         onToggleFavorite = { onToggleFavorite(track) }
                     )
                 }
@@ -1145,7 +1159,7 @@ internal fun ZuneGenreDetailView(
                     isPlaying = track.fileId == currentPlayingTrackId,
                     accentColor = accentColor,
                     onClick = { onPlayTracks(genre.tracks, idx, false) },
-                    onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                    onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                     onToggleFavorite = { onToggleFavorite(track) }
                 )
             }

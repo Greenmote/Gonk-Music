@@ -90,6 +90,8 @@ import com.example.ui.components.CadenceArtwork
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.OpenSansFamily
 import com.example.ui.theme.SplineSansMonoFamily
+import com.example.ytmusic.YtMusicDiscoveryActions
+import com.example.ytmusic.YtMusicUiState
 
 internal enum class WmpLibraryCategory(val label: String) {
     HOME("Home"),
@@ -97,6 +99,7 @@ internal enum class WmpLibraryCategory(val label: String) {
     ALBUMS("Albums"),
     SONGS("All music"),
     PLAYLISTS("Playlists"),
+    PODCASTS("Podcasts"),
     FAVORITES("Favourites"),
     GENRES("Genres")
 }
@@ -121,6 +124,9 @@ internal fun WmpLibraryBrowser(
     spotifyState: SpotifyUiState,
     isSpotifyActive: Boolean,
     spotifyActions: SpotifyDiscoveryActions,
+    ytMusicState: YtMusicUiState = YtMusicUiState(),
+    isYtMusicActive: Boolean = false,
+    ytMusicActions: YtMusicDiscoveryActions = YtMusicDiscoveryActions(),
     currentPlayingTrackId: String?,
     palette: WmpAeroPalette,
     imageLoader: ImageLoader,
@@ -222,6 +228,17 @@ internal fun WmpLibraryBrowser(
             return@Box
         }
 
+        if (isYtMusicActive && q.length >= 2) {
+            WmpYtMusicSearchResultsView(
+                state = ytMusicState,
+                imageLoader = imageLoader,
+                topChromePadding = topChromePadding,
+                bottomChromePadding = bottomChromePadding,
+                actions = ytMusicActions
+            )
+            return@Box
+        }
+
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
@@ -231,27 +248,42 @@ internal fun WmpLibraryBrowser(
             val pageCategory = safeCategories.getOrElse(pageIndex) { WmpLibraryCategory.HOME }
 
             if (pageCategory == WmpLibraryCategory.HOME) {
-                WmpHomeView(
-                    libraryState = libraryState,
-                    spotifyState = spotifyState,
-                    isSpotifyActive = isSpotifyActive,
-                    spotifyActions = spotifyActions,
-                    currentPlayingTrackId = currentPlayingTrackId,
-                    palette = palette,
-                    imageLoader = imageLoader,
-                    topChromePadding = topChromePadding,
-                    bottomChromePadding = bottomChromePadding,
-                    listState = homeListState,
-                    onOpenArtist = onOpenArtist,
-                    onOpenAlbum = onOpenAlbum,
-                    onOpenGenre = onOpenGenre,
-                    onOpenSettings = onOpenSettings,
-                    onPlayTracks = onPlayTracks,
-                    onToggleFavorite = onToggleFavorite,
-                    onLongPressTrack = onLongPressTrack,
-                    onLongPressAlbum = onLongPressAlbum,
-                    onReshuffleHome = onReshuffleHome
-                )
+                if (isYtMusicActive) {
+                    LaunchedEffect(Unit) {
+                        if (!ytMusicState.homeFeed.hasLoaded && !ytMusicState.homeFeed.isLoading) {
+                            ytMusicActions.onRefreshHome()
+                        }
+                    }
+                    WmpYtMusicHomeView(
+                        state = ytMusicState,
+                        imageLoader = imageLoader,
+                        topChromePadding = topChromePadding,
+                        bottomChromePadding = bottomChromePadding,
+                        actions = ytMusicActions
+                    )
+                } else {
+                    WmpHomeView(
+                        libraryState = libraryState,
+                        spotifyState = spotifyState,
+                        isSpotifyActive = isSpotifyActive,
+                        spotifyActions = spotifyActions,
+                        currentPlayingTrackId = currentPlayingTrackId,
+                        palette = palette,
+                        imageLoader = imageLoader,
+                        topChromePadding = topChromePadding,
+                        bottomChromePadding = bottomChromePadding,
+                        listState = homeListState,
+                        onOpenArtist = onOpenArtist,
+                        onOpenAlbum = onOpenAlbum,
+                        onOpenGenre = onOpenGenre,
+                        onOpenSettings = onOpenSettings,
+                        onPlayTracks = onPlayTracks,
+                        onToggleFavorite = onToggleFavorite,
+                        onLongPressTrack = onLongPressTrack,
+                        onLongPressAlbum = onLongPressAlbum,
+                        onReshuffleHome = onReshuffleHome
+                    )
+                }
                 return@HorizontalPager
             }
 
@@ -263,6 +295,28 @@ internal fun WmpLibraryBrowser(
                     topChromePadding = topChromePadding,
                     bottomChromePadding = bottomChromePadding,
                     onOpenPlaylist = spotifyActions.onOpenPlaylist
+                )
+                return@HorizontalPager
+            }
+
+            if (isYtMusicActive && pageCategory == WmpLibraryCategory.PLAYLISTS) {
+                WmpYtMusicPlaylistsView(
+                    state = ytMusicState,
+                    imageLoader = imageLoader,
+                    topChromePadding = topChromePadding,
+                    bottomChromePadding = bottomChromePadding,
+                    actions = ytMusicActions
+                )
+                return@HorizontalPager
+            }
+
+            if (isYtMusicActive && pageCategory == WmpLibraryCategory.PODCASTS) {
+                WmpYtMusicPodcastsView(
+                    state = ytMusicState,
+                    imageLoader = imageLoader,
+                    topChromePadding = topChromePadding,
+                    bottomChromePadding = bottomChromePadding,
+                    actions = ytMusicActions
                 )
                 return@HorizontalPager
             }
@@ -318,6 +372,7 @@ internal fun WmpLibraryBrowser(
             when (pageCategory) {
                 WmpLibraryCategory.HOME,
                 WmpLibraryCategory.PLAYLISTS,
+                WmpLibraryCategory.PODCASTS,
                 WmpLibraryCategory.ALBUMS -> {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val cols = when {
@@ -367,7 +422,8 @@ internal fun WmpLibraryBrowser(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(filteredArtists, key = { it.name }) { artist ->
-                        val thumb = artist.albums.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
+                        val thumb = artist.artworkUrl?.takeIf { it.isNotBlank() }
+                            ?: artist.albums.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
                         WmpWin7ExplorerItemSurface(
                             selected = false,
                             onClick = { onOpenArtist(artist.name) },
@@ -436,7 +492,7 @@ internal fun WmpLibraryBrowser(
                             imageLoader = imageLoader,
                             showArt = true,
                             onClick = { onPlayTracks(filteredTracks, idx, false) },
-                            onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                            onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                             onToggleFavorite = { onToggleFavorite(track) }
                         )
                     }
@@ -495,7 +551,7 @@ internal fun WmpLibraryBrowser(
                                 imageLoader = imageLoader,
                                 showArt = true,
                                 onClick = { onPlayTracks(filteredFavorites, idx, false) },
-                                onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                                onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                                 onToggleFavorite = { onToggleFavorite(track) }
                             )
                         }
@@ -694,7 +750,7 @@ internal fun WmpArtistDetailView(
                 imageLoader = imageLoader,
                 showArt = true,
                 onClick = { onPlayTracks(artist.tracks, idx, false) },
-                onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                 onToggleFavorite = { onToggleFavorite(track) },
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
@@ -872,7 +928,7 @@ internal fun WmpAlbumDetailView(
                     imageLoader = imageLoader,
                     showArt = false,
                     onClick = { onPlayTracks(album.tracks, idx, false) },
-                    onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                    onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                     onToggleFavorite = { onToggleFavorite(track) },
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
@@ -968,7 +1024,7 @@ internal fun WmpGenreDetailView(
                 imageLoader = imageLoader,
                 showArt = true,
                 onClick = { onPlayTracks(genre.tracks, idx, false) },
-                onLongClick = { if (track.isPlexTrack) onLongPressTrack(track) },
+                onLongClick = { if (track.isPlexTrack || track.isYtMusicTrack) onLongPressTrack(track) },
                 onToggleFavorite = { onToggleFavorite(track) },
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
@@ -982,6 +1038,15 @@ internal fun WmpGenreDetailView(
  * sky-glass beveled pill (`#EDF5FF -> #CDE2FC`, `#7DA2CE` outer + 1px inner white bevel)
  * when selected, hovered, or pressed!
  */
+private val Win7ExplorerItemShape = RoundedCornerShape(3.dp)
+private val Win7SelectedFillBrush = Brush.verticalGradient(
+    0f to Win7Tokens.SelectTop,
+    0.46f to Win7Tokens.SelectMidTop,
+    0.52f to Win7Tokens.SelectMidBottom,
+    1f to Win7Tokens.SelectBottom
+)
+private val Win7SelectedInnerHighlight = Color.White.copy(alpha = 0.88f)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun WmpWin7ExplorerItemSurface(
@@ -991,55 +1056,30 @@ internal fun WmpWin7ExplorerItemSurface(
     onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val isHovered by interactionSource.collectIsHoveredAsState()
-
-    val highlightAlpha by animateFloatAsState(
-        targetValue = when {
-            isPressed -> 1f
-            selected -> 1f
-            isHovered -> 0.85f
-            else -> 0f
-        },
-        animationSpec = tween(durationMillis = if (isPressed) 70 else 200),
-        label = "win7_listview_highlight"
-    )
-    val shape = RoundedCornerShape(3.dp)
-
     Box(
         modifier = modifier
-            .clip(shape)
-            .drawBehind {
-                if (highlightAlpha > 0.01f) {
-                    val cornerPx = 3.dp.toPx()
-                    val strokePx = 1.dp.toPx()
-                    val fillBrush = when {
-                        isPressed || selected -> Brush.verticalGradient(
-                            0f to Win7Tokens.SelectTop.copy(alpha = highlightAlpha),
-                            0.46f to Win7Tokens.SelectMidTop.copy(alpha = highlightAlpha),
-                            0.52f to Win7Tokens.SelectMidBottom.copy(alpha = highlightAlpha),
-                            1f to Win7Tokens.SelectBottom.copy(alpha = highlightAlpha)
+            .clip(Win7ExplorerItemShape)
+            .then(
+                if (selected) {
+                    Modifier.drawBehind {
+                        val cornerPx = 3.dp.toPx()
+                        val strokePx = 1.dp.toPx()
+                        drawRoundRect(
+                            brush = Win7SelectedFillBrush,
+                            cornerRadius = CornerRadius(cornerPx)
                         )
-                        else -> Brush.verticalGradient(
-                            0f to Win7Tokens.HoverTop.copy(alpha = highlightAlpha),
-                            1f to Win7Tokens.HoverBottom.copy(alpha = highlightAlpha)
+                        drawWin7BevelBorder(
+                            outerColor = Win7Tokens.SelectBorder,
+                            innerHighlightColor = Win7SelectedInnerHighlight,
+                            cornerRadiusPx = cornerPx,
+                            strokePx = strokePx
                         )
                     }
-                    drawRoundRect(brush = fillBrush, cornerRadius = CornerRadius(cornerPx))
-                    drawWin7BevelBorder(
-                        outerColor = (if (isPressed || selected) Win7Tokens.SelectBorder else Win7Tokens.HoverBorder)
-                            .copy(alpha = highlightAlpha),
-                        innerHighlightColor = Color.White.copy(alpha = 0.88f * highlightAlpha),
-                        cornerRadiusPx = cornerPx,
-                        strokePx = strokePx
-                    )
+                } else {
+                    Modifier
                 }
-            }
-            .hoverable(interactionSource)
+            )
             .combinedClickable(
-                interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick
             )

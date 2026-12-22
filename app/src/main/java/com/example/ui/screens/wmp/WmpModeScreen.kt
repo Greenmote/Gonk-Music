@@ -83,6 +83,8 @@ import com.example.subsonic.SubsonicUiState
 import com.example.ui.CadenceLibraryState
 import com.example.ui.components.WmpPlexDownloadProgressStrip
 import com.example.ui.theme.OpenSansFamily
+import com.example.ytmusic.YtMusicDiscoveryActions
+import com.example.ytmusic.YtMusicUiState
 import kotlinx.coroutines.flow.StateFlow
 
 private sealed interface WmpPage {
@@ -93,6 +95,9 @@ private sealed interface WmpPage {
     data object SpotifyArtist : WmpPage
     data object SpotifyAlbum : WmpPage
     data object SpotifyPlaylist : WmpPage
+    data object YtMusicArtist : WmpPage
+    data object YtMusicAlbum : WmpPage
+    data object YtMusicPlaylist : WmpPage
     data object NowPlaying : WmpPage
     data object Settings : WmpPage
 }
@@ -118,6 +123,8 @@ fun WmpModeScreen(
     spotifyConnected: Boolean = false,
     spotifyState: SpotifyUiState = SpotifyUiState(),
     spotifyActions: SpotifyDiscoveryActions = SpotifyDiscoveryActions(),
+    ytMusicState: YtMusicUiState = YtMusicUiState(),
+    ytMusicActions: YtMusicDiscoveryActions = YtMusicDiscoveryActions(),
     plexState: PlexUiState = PlexUiState(),
     plexConnected: Boolean = false,
     plexServerName: String = "",
@@ -127,6 +134,9 @@ fun WmpModeScreen(
     onRetryLyrics: () -> Unit = {},
     onToggleLocalMusic: (Boolean) -> Unit = {},
     onToggleSpotify: (Boolean) -> Unit = {},
+    onToggleYtMusic: (Boolean) -> Unit = {},
+    onOpenYtMusicSetup: () -> Unit = {},
+    onDisconnectYtMusic: () -> Unit = {},
     onTogglePlex: (Boolean) -> Unit = {},
     onToggleSubsonic: (Boolean) -> Unit = {},
     onToggleGaplessPlayback: (Boolean) -> Unit = {},
@@ -171,6 +181,7 @@ fun WmpModeScreen(
     modifier: Modifier = Modifier
 ) {
     val isSpotifyActive = !libraryState.isOffline && libraryState.settings.spotifyEnabled && spotifyConnected
+    val isYtMusicActive = libraryState.settings.ytMusicEnabled && !libraryState.settings.spotifyEnabled
     val palette = rememberAnimatedAeroPalette(wmpAeroColor)
     val backdropState = rememberAeroBackdropState()
     val density = LocalDensity.current
@@ -203,11 +214,12 @@ fun WmpModeScreen(
     val albumDetailScrollMap = remember { mutableMapOf<String, LazyListState>() }
     val genreDetailScrollMap = remember { mutableMapOf<String, LazyListState>() }
 
-    val visibleCategories = remember(isSpotifyActive) {
+    val visibleCategories = remember(isSpotifyActive, isYtMusicActive) {
         WmpLibraryCategory.entries.filter { cat ->
             when (cat) {
                 WmpLibraryCategory.HOME -> true
-                WmpLibraryCategory.PLAYLISTS -> isSpotifyActive
+                WmpLibraryCategory.PLAYLISTS -> isSpotifyActive || isYtMusicActive
+            WmpLibraryCategory.PODCASTS -> isYtMusicActive
                 else -> true
             }
         }
@@ -290,6 +302,23 @@ fun WmpModeScreen(
         )
     }
 
+    val wmpYtMusicActions = remember(ytMusicActions) {
+        ytMusicActions.copy(
+            onOpenArtist = { browseId ->
+                ytMusicActions.onOpenArtist(browseId)
+                navigateTo(WmpPage.YtMusicArtist)
+            },
+            onOpenAlbum = { browseId ->
+                ytMusicActions.onOpenAlbum(browseId)
+                navigateTo(WmpPage.YtMusicAlbum)
+            },
+            onOpenPlaylist = { playlistId ->
+                ytMusicActions.onOpenPlaylist(playlistId)
+                navigateTo(WmpPage.YtMusicPlaylist)
+            }
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -319,6 +348,9 @@ fun WmpModeScreen(
                             spotifyState = spotifyState,
                             isSpotifyActive = isSpotifyActive,
                             spotifyActions = wmpSpotifyActions,
+                            ytMusicState = ytMusicState,
+                            isYtMusicActive = isYtMusicActive,
+                            ytMusicActions = wmpYtMusicActions,
                             currentPlayingTrackId = currentTrack?.fileId,
                             palette = palette,
                             imageLoader = imageLoader,
@@ -334,6 +366,17 @@ fun WmpModeScreen(
                                 selectedCategory = cat
                                 if (cat == WmpLibraryCategory.HOME && isSpotifyActive) {
                                     spotifyActions.onEnsureHomeLoaded()
+                                }
+                                if (cat == WmpLibraryCategory.HOME && isYtMusicActive &&
+                                    !ytMusicState.homeFeed.hasLoaded && !ytMusicState.homeFeed.isLoading
+                                ) {
+                                    ytMusicActions.onRefreshHome()
+                                }
+                                if (cat == WmpLibraryCategory.PLAYLISTS && isYtMusicActive &&
+                                    ytMusicState.session.isAuthenticated &&
+                                    !ytMusicState.library.hasLoaded && !ytMusicState.library.isLoading
+                                ) {
+                                    ytMusicActions.onRefreshLibrary()
                                 }
                             },
                             onOpenArtist = { artistName -> navigateTo(WmpPage.ArtistDetail(artistName)) },
@@ -378,6 +421,33 @@ fun WmpModeScreen(
                             topChromePadding = topChromeHeightDp,
                             bottomChromePadding = bottomChromeHeightDp,
                             actions = wmpSpotifyActions
+                        )
+                    }
+                    WmpPage.YtMusicArtist -> {
+                        WmpYtMusicArtistDetailView(
+                            state = ytMusicState,
+                            imageLoader = imageLoader,
+                            topChromePadding = topChromeHeightDp,
+                            bottomChromePadding = bottomChromeHeightDp,
+                            actions = wmpYtMusicActions
+                        )
+                    }
+                    WmpPage.YtMusicAlbum -> {
+                        WmpYtMusicAlbumDetailView(
+                            state = ytMusicState,
+                            imageLoader = imageLoader,
+                            topChromePadding = topChromeHeightDp,
+                            bottomChromePadding = bottomChromeHeightDp,
+                            actions = wmpYtMusicActions
+                        )
+                    }
+                    WmpPage.YtMusicPlaylist -> {
+                        WmpYtMusicPlaylistDetailView(
+                            state = ytMusicState,
+                            imageLoader = imageLoader,
+                            topChromePadding = topChromeHeightDp,
+                            bottomChromePadding = bottomChromeHeightDp,
+                            actions = wmpYtMusicActions
                         )
                     }
                     is WmpPage.ArtistDetail -> {
@@ -472,6 +542,7 @@ fun WmpModeScreen(
                             onSelectInterfaceMode = onSelectInterfaceMode,
                             onSelectAeroColor = onSelectAeroColor,
                             spotifyConnected = spotifyConnected,
+                            ytMusicState = ytMusicState,
                             plexState = plexState,
                             plexConnected = plexConnected,
                             plexServerName = plexServerName,
@@ -479,6 +550,9 @@ fun WmpModeScreen(
                             subsonicState = subsonicState,
                             onToggleLocalMusic = onToggleLocalMusic,
                             onToggleSpotify = onToggleSpotify,
+                            onToggleYtMusic = onToggleYtMusic,
+                            onOpenYtMusicSetup = onOpenYtMusicSetup,
+                            onDisconnectYtMusic = onDisconnectYtMusic,
                             onTogglePlex = onTogglePlex,
                             onToggleSubsonic = onToggleSubsonic,
                             onToggleGaplessPlayback = onToggleGaplessPlayback,
@@ -560,6 +634,7 @@ fun WmpModeScreen(
                         onQueryChange = { newQuery ->
                             searchQuery = newQuery
                             if (isSpotifyActive) spotifyActions.onSearchCatalog(newQuery)
+                        if (isYtMusicActive) ytMusicActions.onSearchQueryChange(newQuery)
                             if (newQuery.isNotEmpty() && currentPage != WmpPage.Library) {
                                 navigateTo(WmpPage.Library)
                             }

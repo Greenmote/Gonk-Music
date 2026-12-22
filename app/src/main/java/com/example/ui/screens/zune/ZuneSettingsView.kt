@@ -60,6 +60,7 @@ import com.example.plex.PlexUiState
 import com.example.subsonic.SubsonicAudioQuality
 import com.example.subsonic.SubsonicUiState
 import com.example.ui.CadenceLibraryState
+import com.example.ytmusic.YtMusicUiState
 import com.example.ui.components.ZunePlexDownloadProgressStrip
 import com.example.ui.components.formatByteSize
 import com.example.ui.components.formatDuration
@@ -69,7 +70,7 @@ import com.example.ui.theme.SplineSansMonoFamily
 /**
  * Categorized Zune HD Settings view with dedicated pages for Appearance, Playback,
  * Local Music, Plex (including Streaming Cache, Queue Preload, and Offline Media Manager),
- * Subsonic, and Spotify.
+ * Subsonic, Spotify, and YouTube Music.
  */
 @Composable
 internal fun ZuneSettingsView(
@@ -77,6 +78,7 @@ internal fun ZuneSettingsView(
     playbackState: PlaybackUiState,
     plexState: PlexUiState = PlexUiState(),
     subsonicState: SubsonicUiState = SubsonicUiState(),
+    ytMusicState: YtMusicUiState = YtMusicUiState(),
     accentColor: Color,
     selectedAccent: ZuneAccentColor,
     onBack: () -> Unit,
@@ -85,6 +87,9 @@ internal fun ZuneSettingsView(
     spotifyConnected: Boolean = false,
     onToggleLocalMusic: (Boolean) -> Unit = {},
     onToggleSpotify: (Boolean) -> Unit = {},
+    onToggleYtMusic: (Boolean) -> Unit = {},
+    onOpenYtMusicSetup: () -> Unit = {},
+    onDisconnectYtMusic: () -> Unit = {},
     onTogglePlex: (Boolean) -> Unit = {},
     onToggleSubsonic: (Boolean) -> Unit = {},
     onToggleGaplessPlayback: (Boolean) -> Unit = {},
@@ -257,6 +262,18 @@ internal fun ZuneSettingsView(
                         accentColor = accentColor,
                         onClick = { selectedCategoryName = SettingsCategory.SPOTIFY.name },
                         testTag = "zune_settings_cat_spotify"
+                    )
+
+                    ZuneCategoryRow(
+                        title = "youtube music",
+                        subtitle = when {
+                            settings.ytMusicEnabled && ytMusicState.session.isAuthenticated -> "enabled • signed in"
+                            settings.ytMusicEnabled -> "enabled • browse mode"
+                            else -> "innertube setup & cookies"
+                        },
+                        accentColor = accentColor,
+                        onClick = { selectedCategoryName = SettingsCategory.YTMUSIC.name },
+                        testTag = "zune_settings_cat_ytmusic"
                     )
 
                     Spacer(Modifier.height(32.dp))
@@ -889,6 +906,46 @@ internal fun ZuneSettingsView(
                                     onClick = onOpenSpotifySetupGuide,
                                     testTag = "zune_settings_spotify_setup"
                                 )
+                                Text(
+                                    text = "spotify and youtube music cannot be on at the same time",
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 11.sp,
+                                    color = ZuneColors.TextMuted
+                                )
+                            }
+                        }
+
+                        SettingsCategory.YTMUSIC -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ZuneSettingRow(
+                                    title = "youtube music",
+                                    value = if (settings.ytMusicEnabled) "on" else "off",
+                                    accentColor = accentColor,
+                                    onClick = { onToggleYtMusic(!settings.ytMusicEnabled) },
+                                    testTag = "zune_settings_ytmusic"
+                                )
+                                Text(
+                                    text = "innertube browse & streaming — cannot be on at the same time as spotify",
+                                    fontFamily = OpenSansFamily,
+                                    fontSize = 11.sp,
+                                    color = ZuneColors.TextMuted
+                                )
+                                ZuneSettingRow(
+                                    title = "setup & sign in",
+                                    value = if (ytMusicState.session.isAuthenticated) "signed in" else "configure",
+                                    accentColor = accentColor,
+                                    onClick = onOpenYtMusicSetup,
+                                    testTag = "zune_settings_ytmusic_setup"
+                                )
+                                if (ytMusicState.session.isAuthenticated) {
+                                    ZuneSettingRow(
+                                        title = "sign out",
+                                        value = "clear cookies",
+                                        accentColor = accentColor,
+                                        onClick = onDisconnectYtMusic,
+                                        testTag = "zune_settings_ytmusic_signout"
+                                    )
+                                }
                             }
                         }
                     }

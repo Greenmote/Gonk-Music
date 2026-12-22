@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.annotation.OptIn
 import com.example.MainActivity
+import androidx.media3.cast.CastPlayer
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -166,7 +167,11 @@ class CadencePlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaSession = MediaSession.Builder(this, player)
+        val castPlayer = CastPlayer.Builder(this)
+            .setLocalPlayer(player)
+            .build()
+
+        mediaSession = MediaSession.Builder(this, castPlayer)
             .setSessionActivity(sessionPendingIntent)
             .build()
     }
@@ -282,7 +287,17 @@ private class PlexTranscodeDataSource(
             }
         }
 
-        // 2. Network stream: initialize Plex Universal Transcoder decision if needed
+        // 2. Network stream: route googlevideo.com through a chunked YouTube DataSource
+        // (YouTube rejects open-ended requests with HTTP 403; bounded Range chunks succeed with 206)
+        if (rawUrl.contains("googlevideo.com", ignoreCase = true)) {
+            val ytSource = ChunkedYouTubeDataSource().apply {
+                transferListeners.forEach { addTransferListener(it) }
+            }
+            activeSource = ytSource
+            return ytSource.open(dataSpec)
+        }
+
+        // 3. Network stream: initialize Plex Universal Transcoder decision if needed
         activeSource = delegate
         val specToOpen = if (PlexApiClient.isPlexUniversalTranscodeUrl(rawUrl)) {
             val freshSessionId = "gonk-play-${UUID.randomUUID()}"
@@ -401,5 +416,165 @@ private class PlexTranscodeDataSource(
         }
     }
 }
+
+/**
+ * Fetches YouTube `googlevideo.com` adaptive audio streams in bounded 1 MB HTTP Range chunks.
+ * YouTube's CDN rejects open-ended requests (no end byte or `Range: bytes=0-`) with HTTP 403,
+ * while bounded `Range: bytes=start-end` requests succeed with HTTP 206.
+ */
+@OptIn(UnstableApi::class)
+private class ChunkedYouTubeDataSource : DataSource {
+    private val transferListeners = mutableListOf<TransferListener>()
+    private var chunkSource: DefaultHttpDataSource? = null
+    private var baseSpec: DataSpec? = null
+    private var currentUri: Uri? = null
+    private var readPosition: Long = 0L
+    private var totalLength: Long = C.LENGTH_UNSET.toLong()
+    private var currentChunkRemaining: Long = 0L
+    private var requestedRemaining: Long = C.LENGTH_UNSET.toLong()
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        transferListeners.add(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        close()
+        baseSpec = dataSpec
+        currentUri = dataSpec.uri
+        readPosition = dataSpec.position
+        totalLength = dataSpec.uri.getQueryParameter("clen")?.toLongOrNull() ?: C.LENGTH_UNSET.toLong()
+        requestedRemaining = dataSpec.length
+
+        openNextChunk()
+
+        return if (requestedRemaining != C.LENGTH_UNSET.toLong()) {
+            requestedRemaining
+        } else if (totalLength != C.LENGTH_UNSET.toLong()) {
+            (totalLength - readPosition).coerceAtLeast(0L)
+        } else {
+            C.LENGTH_UNSET.toLong()
+        }
+    }
+
+    private fun openNextChunk() {
+        val spec = baseSpec ?: throw java.io.IOException("YouTube DataSource not opened.")
+        chunkSource?.let { runCatching { it.close() } }
+
+        val chunkLen = when {
+            totalLength != C.LENGTH_UNSET.toLong() -> {
+                val leftInFile = (totalLength - readPosition).coerceAtLeast(0L)
+                if (leftInFile <= 0L) {
+                    currentChunkRemaining = 0L
+                    return
+                }
+                minOf(CHUNK_SIZE_BYTES, leftInFile)
+            }
+            else -> CHUNK_SIZE_BYTES
+        }
+
+        val resolvedHeaders = com.example.ytmusic.InnerTubeXStreamResolver
+            .headersForUrl(spec.uri.toString())
+            .orEmpty()
+        val ytUserAgent = resolvedHeaders.entries
+            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+            ?.value
+            ?: when (spec.uri.getQueryParameter("c")?.uppercase()) {
+                "IOS" -> "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+                "ANDROID" -> "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+                "ANDROID_VR" -> "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                "ANDROID_MUSIC" -> "com.google.android.apps.youtube.music/8.05.51 (Linux; U; Android 14; en_US; Pixel 8) gzip"
+                else -> "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+            }
+        val extraProps = buildMap {
+            put("Accept", "*/*")
+            resolvedHeaders.forEach { (k, v) ->
+                if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Range", ignoreCase = true)) {
+                    put(k, v)
+                }
+            }
+        }
+
+        val source = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setUserAgent(ytUserAgent)
+            .setDefaultRequestProperties(extraProps)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(45_000)
+            .createDataSource()
+            .apply {
+                transferListeners.forEach { addTransferListener(it) }
+            }
+
+        val chunkSpec = spec.buildUpon()
+            .setPosition(readPosition)
+            .setLength(chunkLen)
+            .build()
+
+        val openedLen = source.open(chunkSpec)
+        chunkSource = source
+
+        val contentRange = source.responseHeaders.entries
+            .firstOrNull { it.key.equals("Content-Range", ignoreCase = true) }
+            ?.value
+            ?.firstOrNull()
+        val parsedTotal = contentRange?.substringAfter('/')?.trim()?.toLongOrNull()
+        if (parsedTotal != null && parsedTotal > 0L) {
+            totalLength = parsedTotal
+        }
+        currentChunkRemaining = if (openedLen != C.LENGTH_UNSET.toLong()) openedLen else chunkLen
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (requestedRemaining == 0L) return C.RESULT_END_OF_INPUT
+
+        val maxRead = if (requestedRemaining != C.LENGTH_UNSET.toLong()) {
+            minOf(length.toLong(), requestedRemaining).toInt()
+        } else {
+            length
+        }
+
+        while (true) {
+            if (currentChunkRemaining <= 0L) {
+                if (totalLength != C.LENGTH_UNSET.toLong() && readPosition >= totalLength) {
+                    return C.RESULT_END_OF_INPUT
+                }
+                openNextChunk()
+                if (currentChunkRemaining <= 0L) {
+                    return C.RESULT_END_OF_INPUT
+                }
+            }
+
+            val source = chunkSource ?: return C.RESULT_END_OF_INPUT
+            val bytesRead = source.read(buffer, offset, minOf(maxRead.toLong(), currentChunkRemaining).toInt())
+            if (bytesRead == C.RESULT_END_OF_INPUT) {
+                currentChunkRemaining = 0L
+                if (totalLength != C.LENGTH_UNSET.toLong() && readPosition >= totalLength) {
+                    return C.RESULT_END_OF_INPUT
+                }
+                continue
+            }
+            readPosition += bytesRead
+            currentChunkRemaining -= bytesRead
+            if (requestedRemaining != C.LENGTH_UNSET.toLong()) {
+                requestedRemaining -= bytesRead
+            }
+            return bytesRead
+        }
+    }
+
+    override fun getUri(): Uri? = currentUri
+
+    override fun close() {
+        chunkSource?.let { runCatching { it.close() } }
+        chunkSource = null
+        currentChunkRemaining = 0L
+    }
+
+    companion object {
+        private const val CHUNK_SIZE_BYTES = 1_048_576L
+    }
+}
+
 
 

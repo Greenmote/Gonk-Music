@@ -96,22 +96,25 @@ fun formatByteSize(bytes: Long): String {
     }
 }
 
+private val DefaultArtworkShape = RoundedCornerShape(8.dp)
+
 @Composable
 fun CadenceArtwork(
     artworkUrl: String?,
     contentDescription: String,
     imageLoader: ImageLoader,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(8.dp),
+    shape: Shape = DefaultArtworkShape,
     fallbackLabel: String? = null,
-    decodeSizePx: Int = 320
+    decodeSizePx: Int = 320,
+    context: android.content.Context? = null
 ) {
-    val context = LocalContext.current
-    val imageRequest = remember(artworkUrl, decodeSizePx, context) {
+    val resolvedContext = context ?: LocalContext.current
+    val imageRequest = remember(artworkUrl, decodeSizePx, resolvedContext) {
         if (artworkUrl.isNullOrBlank()) {
             null
         } else {
-            ImageRequest.Builder(context)
+            ImageRequest.Builder(resolvedContext)
                 .data(artworkUrl)
                 .apply {
                     if (decodeSizePx > 0) {

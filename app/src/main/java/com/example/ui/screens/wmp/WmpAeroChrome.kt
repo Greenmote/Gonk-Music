@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -198,7 +199,10 @@ internal fun rememberAeroBackdropState(): WmpAeroBackdropState {
 
 internal fun Modifier.recordAeroBackdrop(backdropState: WmpAeroBackdropState): Modifier = this
     .onGloballyPositioned { coords ->
-        backdropState.rootOffset = coords.positionInRoot()
+        val pos = coords.positionInRoot()
+        if (backdropState.rootOffset != pos) {
+            backdropState.rootOffset = pos
+        }
     }
     .drawWithContent {
         backdropState.graphicsLayer.record {
@@ -296,7 +300,10 @@ internal fun WmpAeroGlassSurface(
             .shadow(elevation = elevation, shape = shape, clip = false)
             .clip(shape)
             .onGloballyPositioned { coords ->
-                surfaceOffset = coords.positionInRoot()
+                val pos = coords.positionInRoot()
+                if (surfaceOffset != pos) {
+                    surfaceOffset = pos
+                }
             }
     ) {
         // Layer 1: Real hardware-blurred & saturated live backdrop
@@ -323,86 +330,88 @@ internal fun WmpAeroGlassSurface(
                 }
         )
 
-        // Layer 2: Authentic DWM Aero Glass optical color balance & smooth light-to-dark lighting
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val clampedAlpha = tintAlpha.coerceIn(0.36f, 0.56f)
-
-            // Smooth light-to-dark Windows 7 DWM glass tint
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0f to palette.glow.copy(alpha = (clampedAlpha * 0.72f).coerceIn(0.26f, 0.42f)),
-                    0.35f to palette.glass.copy(alpha = clampedAlpha),
-                    0.75f to palette.deep.copy(alpha = (clampedAlpha * 1.08f).coerceIn(0.40f, 0.56f)),
-                    1f to palette.deep.copy(alpha = (clampedAlpha * 1.18f).coerceIn(0.44f, 0.60f))
-                )
-            )
-
-            // Smooth top-to-bottom optical lighting (gentle luminous crown fading into subtle bottom depth)
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.24f),
-                    0.28f to Color.White.copy(alpha = 0.09f),
-                    0.65f to Color.Transparent,
-                    1f to Color.Black.copy(alpha = 0.14f)
-                )
-            )
-
-            // Broad, ultra-feathered ambient window reflection (natural DWM glass depth, never hard stripes)
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color.White.copy(alpha = 0.08f),
-                        Color.Transparent,
-                        Color.White.copy(alpha = 0.06f),
-                        Color.Transparent
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width * 0.92f, size.height * 1.1f)
-                )
-            )
-
-            // Authentic 1px DWM glass edge seams
-            val strokePx = 1.dp.toPx()
-            val radiusPx = cornerRadius.toPx()
-            if (radiusPx > 0.5f) {
-                drawWin7BevelBorder(
-                    outerColor = Color.Black.copy(alpha = 0.42f),
-                    innerHighlightColor = Color.White.copy(alpha = 0.62f),
-                    cornerRadiusPx = radiusPx,
-                    strokePx = strokePx
-                )
-            } else {
-                if (drawTopOuterEdge) {
-                    drawLine(
-                        color = Color.Black.copy(alpha = 0.44f),
-                        start = Offset(0f, strokePx * 0.5f),
-                        end = Offset(size.width, strokePx * 0.5f),
-                        strokeWidth = strokePx
+        // Layer 2: Authentic DWM Aero Glass optical color balance (cached brushes, zero per-frame allocs)
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .drawWithCache {
+                    val clampedAlpha = tintAlpha.coerceIn(0.36f, 0.56f)
+                    val glassTintBrush = Brush.verticalGradient(
+                        0f to palette.glow.copy(alpha = (clampedAlpha * 0.72f).coerceIn(0.26f, 0.42f)),
+                        0.35f to palette.glass.copy(alpha = clampedAlpha),
+                        0.75f to palette.deep.copy(alpha = (clampedAlpha * 1.08f).coerceIn(0.40f, 0.56f)),
+                        1f to palette.deep.copy(alpha = (clampedAlpha * 1.18f).coerceIn(0.44f, 0.60f))
                     )
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.68f),
-                        start = Offset(0f, strokePx * 1.5f),
-                        end = Offset(size.width, strokePx * 1.5f),
-                        strokeWidth = strokePx
+                    val opticalLightingBrush = Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.24f),
+                        0.28f to Color.White.copy(alpha = 0.09f),
+                        0.65f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.14f)
                     )
+                    val reflectionBrush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.08f),
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.06f),
+                            Color.Transparent
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width * 0.92f, size.height * 1.1f)
+                    )
+                    val strokePx = 1.dp.toPx()
+                    val radiusPx = cornerRadius.toPx()
+                    val outerDark = Color.Black.copy(alpha = 0.44f)
+                    val outerBevelDark = Color.Black.copy(alpha = 0.42f)
+                    val innerTopWhite = Color.White.copy(alpha = 0.68f)
+                    val innerBevelWhite = Color.White.copy(alpha = 0.62f)
+                    val innerBottomWhite = Color.White.copy(alpha = 0.50f)
+
+                    onDrawBehind {
+                        drawRect(brush = glassTintBrush)
+                        drawRect(brush = opticalLightingBrush)
+                        drawRect(brush = reflectionBrush)
+
+                        if (radiusPx > 0.5f) {
+                            drawWin7BevelBorder(
+                                outerColor = outerBevelDark,
+                                innerHighlightColor = innerBevelWhite,
+                                cornerRadiusPx = radiusPx,
+                                strokePx = strokePx
+                            )
+                        } else {
+                            if (drawTopOuterEdge) {
+                                drawLine(
+                                    color = outerDark,
+                                    start = Offset(0f, strokePx * 0.5f),
+                                    end = Offset(size.width, strokePx * 0.5f),
+                                    strokeWidth = strokePx
+                                )
+                                drawLine(
+                                    color = innerTopWhite,
+                                    start = Offset(0f, strokePx * 1.5f),
+                                    end = Offset(size.width, strokePx * 1.5f),
+                                    strokeWidth = strokePx
+                                )
+                            }
+                            if (drawBottomOuterEdge) {
+                                drawLine(
+                                    color = innerBottomWhite,
+                                    start = Offset(0f, size.height - strokePx * 1.5f),
+                                    end = Offset(size.width, size.height - strokePx * 1.5f),
+                                    strokeWidth = strokePx
+                                )
+                                drawLine(
+                                    color = outerDark,
+                                    start = Offset(0f, size.height - strokePx * 0.5f),
+                                    end = Offset(size.width, size.height - strokePx * 0.5f),
+                                    strokeWidth = strokePx
+                                )
+                            }
+                        }
+                    }
                 }
-                if (drawBottomOuterEdge) {
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.50f),
-                        start = Offset(0f, size.height - strokePx * 1.5f),
-                        end = Offset(size.width, size.height - strokePx * 1.5f),
-                        strokeWidth = strokePx
-                    )
-                    drawLine(
-                        color = Color.Black.copy(alpha = 0.44f),
-                        start = Offset(0f, size.height - strokePx * 0.5f),
-                        end = Offset(size.width, size.height - strokePx * 0.5f),
-                        strokeWidth = strokePx
-                    )
-                }
-            }
-        }
+        )
 
         // Layer 3: Foreground chrome controls
         content()

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -79,7 +80,9 @@ import com.example.ui.components.SyncProgressBanner
 import com.example.ui.components.formatByteSize
 import com.example.ui.components.formatDuration
 import com.example.ui.screens.spotify.SpotifyGreen
+import com.example.ui.screens.ytmusic.YtMusicRed
 import com.example.ui.theme.CadenceMonoStyle
+import com.example.ytmusic.YtMusicUiState
 
 @Composable
 internal fun AppearanceSettingsPage(
@@ -667,6 +670,13 @@ internal fun SpotifySettingsPage(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (settings.ytMusicEnabled) {
+                        Text(
+                            text = "Turning Spotify on will disable YouTube Music.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Switch(
                     checked = settings.spotifyEnabled,
@@ -727,6 +737,117 @@ internal fun SpotifySettingsPage(
                             text = stringResource(R.string.spotify_disconnect),
                             color = MaterialTheme.colorScheme.error
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun YtMusicSettingsPage(
+    state: CadenceLibraryState,
+    ytMusicState: YtMusicUiState,
+    onToggleYtMusic: (Boolean) -> Unit,
+    onOpenYtMusicSetup: () -> Unit,
+    onDisconnectYtMusic: () -> Unit
+) {
+    val settings = state.settings
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(YtMusicRed.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LibraryMusic,
+                            contentDescription = null,
+                            tint = YtMusicRed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "YouTube Music",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (ytMusicState.session.isAuthenticated) {
+                                "Signed in via InnerTube cookies"
+                            } else {
+                                "Browse & stream via InnerTube (optional login)"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (settings.spotifyEnabled) {
+                            Text(
+                                text = "Turning YouTube Music on will disable Spotify.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = settings.ytMusicEnabled,
+                        onCheckedChange = onToggleYtMusic,
+                        modifier = Modifier.testTag("settings_ytmusic_enabled_switch")
+                    )
+                }
+
+                Text(
+                    text = "YouTube Music and Spotify cannot be enabled at the same time.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onOpenYtMusicSetup,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settings_ytmusic_setup_button")
+                    ) {
+                        Text(
+                            text = "Setup & Sign In",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (ytMusicState.session.isAuthenticated) {
+                        TextButton(
+                            onClick = onDisconnectYtMusic,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("settings_ytmusic_disconnect_button")
+                        ) {
+                            Text(
+                                text = "Sign Out",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
